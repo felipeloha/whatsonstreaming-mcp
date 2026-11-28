@@ -1,0 +1,190 @@
+# whatsonstreaming-mcp
+
+Claude Code project for finding good movies and series on your streaming services. Ask "what's new on streaming?" in this folder; Claude queries the MCP servers below and answers with the columns you ask for.
+
+## What it does
+
+- **Newly added to your services, any release year.** No free API exposes when a title was added to a service. The `streaming` server snapshots the catalogs of your services per country and diffs against the previous snapshot.
+- **Recent releases.** New series, new seasons (season premiered in the window), new movies.
+- **Filters.** IMDb rating and vote count, minimum age (German FSK, else US/GB ratings mapped to an age), genres, services, countries.
+- **Release dates per title.** Movies: first public showing (festival, platform), theatrical, digital per country. Series: first air date, latest season start, next episode.
+- **Several countries.** Availability per service and country, e.g. for VPN users.
+
+## Usage
+
+Start `claude` in this folder and ask in plain language. Examples:
+
+- "What's new on streaming?"
+- "New series on Netflix with IMDb over 8, only what I can watch in my country"
+- "Movies from the last 2 years, 16+, no horror, with director and cast"
+- "What was added to Disney+ this month? Show when each film was first shown and when it came to streaming"
+
+Claude picks the columns from the question. Example answer:
+
+| Movie | Genre | First shown | Streaming | Rating | Age | Where |
+|---|---|---|---|---|---|---|
+| Toy Story 5 (2026) | Animation, Family | 2026-06-09, premiere | 2026-08-18 | IMDb 7.4 (82k) | FSK 0 | Disney+ (DE, US, CO) |
+| Frankenstein (2025) | Drama, Fantasy | 2025-08-30, Venice Film Festival | 2025-11-06 | TMDB 7.6 (4.1k) | FSK 16 | Netflix (DE, US, CO) |
+
+## Servers
+
+| Server | Source | Purpose | Credentials |
+|---|---|---|---|
+| `streaming` | `mcp/streaming/` (this repo) | `whats_new_on_streaming`, `recent_releases` | uses `tmdb` + `.env` |
+| `tmdb` | [tmdb-mcp](https://github.com/Grinv/tmdb-mcp) | TMDB search/discover/details, watch providers, IMDb/RT/Metacritic via OMDb | `TMDB_API_TOKEN`, `OMDB_API_KEY` |
+| `trakt` (optional) | [@kud/mcp-trakt](https://github.com/kud/mcp-trakt) | Watch history, watchlist, ratings | `TRAKT_CLIENT_ID` |
+
+The `new-releases` skill (`.claude/skills/new-releases/SKILL.md`) tells Claude how to use them.
+
+## Setup
+
+Requires Node ≥ 22 and [Claude Code](https://claude.com/claude-code).
+
+```bash
+npm install
+```
+
+```bash
+cp .env.example .env
+```
+
+```bash
+cp mcp/streaming/config.example.json mcp/streaming/config.json
+```
+
+Fill in `.env`:
+
+- **TMDB_API_TOKEN**: themoviedb.org account → Settings → API → request a developer key. Use the **API Read Access Token** (long JWT), not the v3 API key.
+- **OMDB_API_KEY**: https://www.omdbapi.com/apikey.aspx → FREE tier → activate via the email link. Without it there are no IMDb ratings, and the default IMDb filter drops everything.
+- **TMDB_REGION** / **TMDB_LANGUAGE**: your country and language for the `tmdb` server.
+
+Edit `mcp/streaming/config.json`:
+
+- `regions`: countries to check, each mapping your services to TMDB provider ids. Ids differ by country (Prime Video is 9 in US/GB/DE, 119 in CO). Look them up with the `tmdb` tool `search_watch_providers`, or ask Claude to.
+- `services`: service name → provider names as TMDB's watch-provider data spells them.
+- `homeRegion`: your own country (others may need a VPN).
+- Defaults: `minImdb` 7.0, `minImdbVotes` 500, `minAge` 12, `excludeGenres`, time windows.
+
+Check the servers:
+
+```bash
+npm run verify
+```
+
+Start Claude Code in this folder (`claude`). `/mcp` should list `tmdb` and `streaming` (and `trakt` if configured).
+
+### First run
+
+- The first `whats_new_on_streaming` call takes ~1 min and only stores a baseline. It reports nothing as added; Claude falls back to `recent_releases`.
+- From the next call (≥ 12 h later) on, titles that appeared since the previous snapshot are reported.
+- A full `recent_releases` run over 4 services in 3 countries takes ~30 s and several hundred OMDb requests.
+
+### Trakt (optional)
+
+1. Create an app at https://app.trakt.tv/settings/apps/api/new (requires a GitHub account connected to Trakt). Redirect URI: `http://localhost:8765/callback`.
+2. Set `TRAKT_CLIENT_ID` in `.env`. No client secret: login uses PKCE.
+3. Log in. This opens the browser and saves tokens to `.secrets/trakt.json`:
+
+```bash
+npm run trakt:auth
+```
+
+Without Trakt, the `trakt` server fails to start; remove it from `.mcp.json` if you don't use it.
+
+## Tool reference
+
+Both tools of the `streaming` server return JSON title records. Shared parameters (all optional):
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `type` | `all` | `tv`, `movie` or `all` |
+| `regions` | all configured | Country codes, e.g. `["DE"]` |
+| `services` | all configured | Service names from `config.json`, e.g. `["Netflix"]` |
+| `min_imdb` | `minImdb` (7.0) | Minimum IMDb rating; 0 disables the filter |
+| `min_votes` | `minImdbVotes` (500) | Minimum IMDb vote count |
+| `min_age` | `minAge` (12) | Minimum age rating (DE FSK, else US/GB mapped to an age); 0 includes kids/family. Unrated titles pass |
+| `limit` | 20 | Max titles, best IMDb first |
+| `details` | false | Adds overview, awards, ids, TMDB link |
+
+`whats_new_on_streaming` also takes:
+
+| Parameter | Meaning |
+|---|---|
+| `since` | `YYYY-MM-DD`: titles added after this date. Default: previous snapshot |
+| `days` | Titles added in the last N days |
+| `refresh` | Take a new snapshot even if the last one is < 12 h old |
+| `snapshot` | `false`: report from existing snapshots only |
+
+`recent_releases` also takes `days` (series/seasons window, default 90) and `movie_days` (default 180).
+
+Each record contains: `category` (`added`, `new_series`, `new_season`, `movie`), `title`, `original_title`, `original_language`, `origin_country`, `genres`, `age_rating`, `ratings` (IMDb + votes, Rotten Tomatoes, Metacritic, TMDB), `availability` (service → countries), `imdb_url`, and `dates`:
+
+- Movies: `first_release` + `first_release_info` (e.g. "premiere, IT, Venice International Film Festival"), `premiere`, `theatrical`, `digital`, `by_region` (theatrical and digital dates per country), `added_to_service`.
+- Series: `first_air`, `last_air`, `latest_season`, `next_episode`, `added_to_service`.
+
+Null and empty fields are omitted. `omdb_failures` appears when IMDb lookups failed.
+
+## How "newly added" works
+
+- Each `whats_new_on_streaming` call fetches every configured catalog (region × service × movie/tv, titles with ≥ 200 TMDB votes) via TMDB discover. Snapshots younger than 12 h are reused.
+- `data/catalog.json` records per title and region/service when it was first and last seen.
+- The first snapshot of a source is a baseline and never counts as added. Results start with the second snapshot, so a weekly or monthly visit gives the most useful lists.
+- A title absent for more than 30 days and back again counts as newly added. Shorter gaps are treated as noise in the provider data.
+- Known false positive: a title that newly crosses 200 TMDB votes appears as added. These are mostly very recent releases.
+- "Added" is the date of the snapshot that first saw the title, not the exact day.
+
+A snapshot with 4 services in 3 countries is ~18k listings, ~900 TMDB requests, ~1 min.
+
+## Layout
+
+```
+.mcp.json                       project-scoped MCP config
+.claude/settings.json           enables the project servers
+.claude/skills/new-releases/    skill: how Claude uses the tools
+mcp/streaming/                  server.mjs (tools), core.mjs (logic), lib.mjs, cli.mjs (debug),
+                                config.example.json (template), config.json (yours, gitignored)
+bin/run-tmdb.mjs                loads .env, runs tmdb-mcp
+bin/run-trakt.mjs               loads .env + Trakt tokens, refreshes the token, runs mcp-trakt
+scripts/trakt-auth.mjs          Trakt PKCE login
+scripts/verify.mjs              starts each server and runs sample calls
+data/catalog.json               catalog snapshots (gitignored)
+```
+
+Everything stays in this folder: secrets in `.env` and `.secrets/`, npm cache in `.npm-cache/` (via `.npmrc`), no global installs. `@kud/mcp-trakt`'s own `setup` command stores tokens in the macOS Keychain; `scripts/trakt-auth.mjs` replaces it.
+
+Debug a tool without Claude:
+
+```bash
+node mcp/streaming/cli.mjs recent_releases '{"type":"movie","min_age":16}'
+```
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| All IMDb scores missing, few or no results, `omdb_failures` in output | OMDb daily limit (1,000) reached | Wait for the reset, or pass `min_imdb: 0` to list unrated titles |
+| `whats_new_on_streaming` returns nothing | Only a baseline snapshot exists | Ask again ≥ 12 h later, or use `recent_releases` |
+| `trakt` shows as failed in `/mcp` | Trakt not configured | Run `npm run trakt:auth`, or remove `trakt` from `.mcp.json` |
+| Servers missing from `/mcp` | Claude Code not started in this folder, or servers not approved | Start `claude` from the repo root; check `.claude/settings.json` |
+| Servers fail to start with "node: not found" | `node` not on the PATH Claude Code sees (common with nvm and the desktop app) | Replace `"command": "node"` in `.mcp.json` with the absolute path from `which node` |
+| A service never appears in results | Wrong provider id for that country | Look up ids with the `tmdb` tool `search_watch_providers` and fix `config.json` |
+| `npm run trakt:auth` fails with a redirect error | Redirect URI in the Trakt app doesn't match | Set it to exactly `http://localhost:8765/callback` |
+
+## Limits
+
+- OMDb free tier: 1,000 requests/day, about one per candidate title. A full `recent_releases` run over many services and countries can use 500+. When OMDb fails, results include `omdb_failures` and unrated titles drop out.
+- Availability is JustWatch data via TMDB. It updates roughly daily and sometimes flaps.
+- Trakt access tokens last 7 days. The wrapper refreshes them on start when less than 24 h remain.
+
+## Data sources and attribution
+
+- This product uses the TMDB API but is not endorsed or certified by TMDB. https://www.themoviedb.org
+- Streaming availability: [JustWatch](https://www.justwatch.com), via TMDB.
+- IMDb, Rotten Tomatoes and Metacritic ratings: [OMDb API](https://www.omdbapi.com) (free key for non-commercial use).
+- Watch history: [Trakt](https://trakt.tv) (optional).
+
+Check each service's terms before using this beyond personal use.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

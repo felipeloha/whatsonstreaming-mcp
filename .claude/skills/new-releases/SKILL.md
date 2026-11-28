@@ -1,0 +1,48 @@
+---
+name: new-releases
+description: Find what's new on the user's streaming services — titles newly added to a service (any release year, older titles welcome) and recent releases/new seasons — with ratings, age ratings, release dates and availability per country, then help pick something. Use when the user asks what's new, what's new on streaming, what to watch, new series/seasons/movies, or new releases on their platforms.
+---
+
+# What's new on my services
+
+"New" means **new on streaming**: recently added to one of the user's services, whatever the release year. Good older titles are welcome. Recent releases and new seasons are a second source.
+
+## Tools (`streaming` MCP server, `mcp/streaming/`)
+
+Both return raw title records (JSON). Choose what to show based on the request. Services, regions and defaults come from `mcp/streaming/config.json` (see the tool descriptions for the configured values and the user's home region).
+
+- **`whats_new_on_streaming`**: titles newly added to a service. Main answer to "what's new?". Each call snapshots all configured catalogs (~1 min, reused for 12 h) into `data/catalog.json` and compares with earlier snapshots. `days` / `since` widen the window. The first snapshot is a baseline: nothing counts as added until a later one. A title crossing the snapshot's TMDB vote threshold can appear as "added" though it was already listed; mostly very recent releases.
+- **`recent_releases`**: new series and new seasons (default last 90 days), movies (default last 180 days).
+
+Shared filters: `type`, `regions`, `services`, `min_imdb` (0 disables), `min_votes` (IMDb votes), `min_age` (DE FSK, else US/GB rating mapped to an age; 0 = include kids/family; unrated titles always pass), `limit` (default 20), `details` (adds overview, awards, ids; only when the user wants plots or more info, to save tokens).
+
+## Flow for "what's new?"
+
+1. Call `whats_new_on_streaming`. If it only has a baseline or few titles, also call `recent_releases` and say why.
+2. If `omdb_failures` is present, say so: titles are missing because IMDb lookups failed (OMDb free tier: 1,000/day).
+3. Present, then offer to narrow down: mood, genre, series vs. movie, length, language, home region only.
+
+## Presenting
+
+No fixed format. Pick the columns the request needs; the user may ask for different ones each time. Default when nothing is specified: a table with title, format (movie / new series / new season / added), age rating, first release, release dates, genres, IMDb (votes), platform (service + countries).
+
+Dates:
+- Movies: `dates.first_release` + `first_release_info` (when and where it was first shown, often a festival), `dates.theatrical`, `dates.digital` (first VOD/streaming release; per country in `by_region`), and for added titles `dates.added_to_service`.
+- Series: `dates.first_air` (series start), `dates.latest_season.air_date` (season start), `dates.next_episode`.
+
+Other notes:
+- Trim to ~15 rows unless asked for more; say how many were cut.
+- IMDb scores on titles under ~2 weeks old are volatile; flag them. A high score on few votes (< 2k) is worth flagging too.
+- Mark which titles are available in the home region.
+- For more details on a title (cast, trailer, similar), use the `tmdb` MCP tools.
+- If the `trakt` MCP is connected, it has the user's watch history and watchlist: use it to drop titles they've seen, or add picks to the watchlist when asked.
+
+## Cost
+
+OMDb (IMDb/RT/Metacritic) free tier: 1,000 requests/day. `whats_new_on_streaming` uses ~1 per newly added title; `recent_releases` uses ~1 per candidate (several hundred with many services and regions). Narrow `type`, `regions` or `services` for follow-ups.
+
+## Changing services or regions
+
+Edit `mcp/streaming/config.json` (copy of `config.example.json`): `services` maps a service to TMDB provider names, `regions` maps each region's services to TMDB provider ids (ids differ by region, e.g. Prime Video is 9 in US/GB/DE, 119 in CO). Look up ids with the `tmdb` tool `search_watch_providers`. A newly added service or region becomes baseline on its first snapshot. Reconnect the server (`/mcp`) after editing.
+
+Debug without Claude: `node mcp/streaming/cli.mjs whats_new '{"days":30}'` or `recent_releases '{"type":"tv"}'`.

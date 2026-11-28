@@ -1,0 +1,8 @@
+.env
+.secrets/
+node_modules/
+.npm-cache/
+.claude/settings.local.json
+.DS_Store
+data/
+mcp/streaming/config.json

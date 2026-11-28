@@ -1,0 +1,72 @@
+{
+  "days": 90,
+  "movieDays": 180,
+  "minImdb": 7.0,
+  "minImdbVotes": 500,
+  "minAge": 12,
+  "minTmdbVotes": 5,
+  "maxPagesPerQuery": 5,
+  "excludeGenres": [
+    "Reality",
+    "Talk",
+    "News",
+    "Soap",
+    "Kids"
+  ],
+  "homeRegion": "US",
+  "snapshot": {
+    "minTmdbVotes": 200,
+    "returnAfterDays": 30,
+    "reuseHours": 12
+  },
+  "services": {
+    "Netflix": [
+      "Netflix",
+      "Netflix Standard with Ads"
+    ],
+    "Prime Video": [
+      "Amazon Prime Video",
+      "Amazon Prime Video with Ads"
+    ],
+    "Disney+": [
+      "Disney Plus"
+    ],
+    "Apple TV": [
+      "Apple TV"
+    ]
+  },
+  "regions": {
+    "US": {
+      "Netflix": [
+        8,
+        1796
+      ],
+      "Prime Video": [
+        9,
+        2100
+      ],
+      "Disney+": [
+        337
+      ],
+      "Apple TV": [
+        350
+      ]
+    },
+    "GB": {
+      "Netflix": [
+        8,
+        1796
+      ],
+      "Prime Video": [
+        9,
+        2100
+      ],
+      "Disney+": [
+        337
+      ],
+      "Apple TV": [
+        350
+      ]
+    }
+  }
+}

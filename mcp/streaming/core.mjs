@@ -1,0 +1,337 @@
+// whatsNew / recentReleases: return enriched title records, no formatting.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ROOT, cfg, iso, daysAgo, log, call, tmdb, pool, discoverAll,
+  resolveRegions, resolveServices, providerIds, serviceOf,
+} from "./lib.mjs";
+
+const DATA_DIR = join(ROOT, "data");
+const DB_FILE = join(DATA_DIR, "catalog.json");
+
+// ---------------------------------------------------------------- enrichment
+
+// One OMDb request per title. Returns OMDb failure reasons (other than "not found").
+async function addRatings(cands) {
+  const failures = new Map();
+  for (const type of ["tv", "movie"]) {
+    const list = cands.filter((c) => c.type === type);
+    const batches = [];
+    for (let i = 0; i < list.length; i += 20) batches.push(list.slice(i, i + 20));
+    await pool(batches, 2, async (batch) => {
+      const r = await call(type === "tv" ? "get_tv_shows" : "get_movies", {
+        ids: batch.map((c) => c.id), include_ratings: true,
+      });
+      const byId = new Map(batch.map((c) => [c.id, c]));
+      for (const card of r.results) {
+        const c = byId.get(card.id);
+        if (!c) continue;
+        c.genres = card.genres ?? [];
+        c.imdb = parseFloat(card.ratings?.imdb_rating) || null;
+        const reason = card.ratings?.found === false && card.ratings.reason;
+        if (reason && !/not found/i.test(reason)) failures.set(reason, (failures.get(reason) ?? 0) + 1);
+      }
+    });
+  }
+  return [...failures].map(([reason, count]) => ({ reason: reason.slice(0, 200), titles: count }));
+}
+
+function passesScore(c, minImdb) {
+  const excluded = new Set(cfg.excludeGenres ?? []);
+  // min_imdb 0 disables the score filter, so titles without an IMDb rating pass too.
+  const scoreOk = minImdb <= 0 || (c.imdb != null && c.imdb >= minImdb);
+  return scoreOk && !(c.genres ?? []).some((g) => excluded.has(g));
+}
+
+const RELEASE_TYPES = { 1: "premiere", 2: "theatrical_limited", 3: "theatrical", 4: "digital", 5: "physical", 6: "tv" };
+
+// Movie release dates by type: earliest worldwide premiere/theatrical, and per
+// region the theatrical and digital (VOD/streaming) dates.
+async function movieDates(id, regions) {
+  const { results } = await tmdb(`/movie/${id}/release_dates`);
+  const all = results.flatMap((c) => c.release_dates.map((d) => ({
+    region: c.iso_3166_1, type: RELEASE_TYPES[d.type], date: d.release_date.slice(0, 10), note: d.note || undefined,
+  })));
+  const earliest = (f) => all.filter(f).map((d) => d.date).sort()[0] ?? null;
+  const first = [...all].sort((a, b) => a.date.localeCompare(b.date))[0];
+  const by_region = {};
+  for (const r of regions) {
+    const own = all.filter((d) => d.region === r);
+    if (!own.length) continue;
+    by_region[r] = {
+      theatrical: own.filter((d) => d.type.startsWith("theatrical")).map((d) => d.date).sort()[0] ?? null,
+      digital: [...new Set(own.filter((d) => d.type === "digital").map((d) => d.date))].sort(),
+    };
+  }
+  return {
+    first_release: first?.date ?? null,
+    // e.g. "premiere, IT, Venice International Film Festival" or "digital, US, Netflix"
+    first_release_info: first ? [first.type, first.region, first.note].filter(Boolean).join(", ") : null,
+    premiere: earliest((d) => d.type === "premiere"),
+    theatrical: earliest((d) => d.type.startsWith("theatrical")),
+    digital: earliest((d) => d.type === "digital"),
+    by_region,
+  };
+}
+
+async function availability(type, id, regions) {
+  const out = {};
+  for (const region of regions) {
+    const wp = await call("get_watch_providers", { media_type: type, id, region });
+    for (const s of new Set((wp.streaming ?? []).map(serviceOf).filter(Boolean))) (out[s] ??= []).push(region);
+  }
+  return out;
+}
+
+// Age ratings → minimum age. DE (FSK) first, then US, then GB.
+const AGE_MAPS = {
+  US: { G: 0, "TV-Y": 0, "TV-G": 0, PG: 6, "TV-Y7": 6, "TV-Y7-FV": 6, "TV-PG": 6, "PG-13": 12, "TV-14": 14, R: 16, "TV-MA": 16, "NC-17": 18 },
+  GB: { U: 0, PG: 6, "12": 12, "12A": 12, "15": 15, "18": 18, R18: 18 },
+};
+function ageRating(certs = {}) {
+  const de = parseInt(certs.DE, 10);
+  if (!Number.isNaN(de)) return { age: de, label: `FSK ${de}` };
+  for (const region of ["US", "GB"]) {
+    const age = AGE_MAPS[region][certs[region]];
+    if (age != null) return { age, label: `${region} ${certs[region]}` };
+  }
+  return null;
+}
+
+// Full record, or null if below minAge. Second OMDb lookup is usually served from tmdb-mcp's cache.
+async function buildRecord(c, regions, { details, minAge }) {
+  const full = await call(c.type === "tv" ? "get_tv" : "get_movie", { id: c.id });
+  const age = ageRating(full.certifications);
+  // Unrated titles pass: common for very new or non-Western titles.
+  if (minAge > 0 && age && age.age < minAge) return null;
+  const r = full.ratings ?? {};
+  const rec = {
+    category: c.category,
+    type: c.type,
+    age_rating: age?.label ?? "unrated",
+    title: full.name ?? full.title,
+    original_title: full.original_name ?? full.original_title,
+    original_language: full.original_language,
+    origin_country: full.origin_country,
+    genres: full.genres,
+    ratings: {
+      imdb: parseFloat(r.imdb_rating) || null,
+      imdb_votes: parseInt(String(r.imdb_votes ?? "0").replace(/\D/g, ""), 10) || 0,
+      rotten_tomatoes: r.rotten_tomatoes ?? null,
+      metacritic: r.metascore ?? null,
+      tmdb: full.vote_average, tmdb_votes: full.vote_count,
+    },
+    availability: await availability(c.type, c.id, regions),
+    imdb_url: full.imdb_url,
+  };
+  if (details) {
+    rec.overview = full.overview;
+    rec.awards = r.awards ?? null;
+    rec.ids = { tmdb: c.id, imdb: full.imdb_id };
+    rec.tmdb_url = full.tmdb_url;
+  }
+  if (c.type === "movie") {
+    rec.runtime_min = full.runtime_minutes;
+    rec.dates = await movieDates(c.id, regions);
+  } else {
+    const seasons = (full.seasons ?? []).filter((s) => s.season_number > 0);
+    rec.status = full.status;
+    rec.seasons_total = full.number_of_seasons;
+    rec.episode_runtime_min = full.episode_run_time?.[0] ?? null;
+    rec.networks = full.networks?.map((n) => n.name ?? n);
+    rec.dates = {
+      first_air: full.first_air_date,
+      last_air: full.last_air_date,
+      latest_season: c.season ?? seasons.filter((s) => s.air_date && s.air_date <= iso(new Date())).at(-1) ?? null,
+      next_episode: full.next_episode_to_air?.air_date ?? null,
+    };
+  }
+  if (c.added) rec.dates.added_to_service = c.added;
+  return rec;
+}
+
+// Drops null/empty values to keep tool output small.
+const compact = (v) => JSON.parse(JSON.stringify(v, (k, x) =>
+  x === null || (Array.isArray(x) && !x.length) ? undefined : x));
+
+const byScore = (a, b) => (b.ratings.imdb ?? 0) - (a.ratings.imdb ?? 0) || b.ratings.imdb_votes - a.ratings.imdb_votes;
+
+// ------------------------------------------------------------------ snapshot
+
+function loadDb() {
+  return existsSync(DB_FILE)
+    ? JSON.parse(readFileSync(DB_FILE, "utf8"))
+    : { version: 1, snapshots: [], sources: {}, titles: {} };
+}
+
+function saveDb(db) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(DB_FILE + ".tmp", JSON.stringify(db));
+  renameSync(DB_FILE + ".tmp", DB_FILE);
+}
+
+// Records every listing of every configured service/region. A source (region|service|type)
+// seen for the first time is baseline: its catalog doesn't count as newly added.
+async function takeSnapshot(db) {
+  const snap = cfg.snapshot;
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  const jobs = Object.entries(cfg.regions).flatMap(([region, svcs]) =>
+    Object.entries(svcs).flatMap(([svc, ids]) => ["movie", "tv"].map((type) => ({ region, svc, ids, type }))));
+  let failed = 0, listings = 0;
+  await pool(jobs, 4, async ({ region, svc, ids, type }) => {
+    const sourceKey = `${region}|${svc}|${type}`;
+    let results;
+    try {
+      results = await discoverAll(type === "tv" ? "discover_tv" : "discover_movies", {
+        with_watch_providers: ids.join("|"), watch_region: region,
+        with_watch_monetization_types: ["flatrate"], min_votes: snap.minTmdbVotes, sort_by: "vote_count.desc",
+      });
+    } catch (e) {
+      failed++;
+      log(`snapshot skipped ${sourceKey}: ${e.message}`);
+      return;
+    }
+    const baseline = !db.sources[sourceKey];
+    db.sources[sourceKey] ??= today;
+    const seenKey = `${region}|${svc}`;
+    for (const it of results) {
+      const t = (db.titles[`${type}:${it.id}`] ??= { title: it.title ?? it.name, year: it.year, seen: {} });
+      const s = t.seen[seenKey];
+      if (!s) {
+        t.seen[seenKey] = { first: today, last: today, ...(baseline && { baseline: true }) };
+      } else {
+        // Back after a long absence = newly added; short gaps are provider-data flapping.
+        if ((Date.parse(today) - Date.parse(s.last)) / 86400e3 > snap.returnAfterDays) {
+          s.first = today;
+          delete s.baseline;
+        }
+        s.last = today;
+      }
+    }
+    listings += results.length;
+  });
+  if (failed < jobs.length) {
+    db.snapshots.push(now);
+    saveDb(db);
+  }
+  return { taken_at: now, listings, failed_catalogs: failed };
+}
+
+// ------------------------------------------------------------------- public
+
+export async function whatsNew(o = {}) {
+  const regions = resolveRegions(o.regions);
+  const services = resolveServices(o.services);
+  const types = o.type && o.type !== "all" ? [o.type] : ["tv", "movie"];
+  const minImdb = o.min_imdb ?? cfg.minImdb;
+  const minVotes = o.min_votes ?? cfg.minImdbVotes;
+  const limit = o.limit ?? 20;
+
+  const db = loadDb();
+  const last = db.snapshots.at(-1);
+  const fresh = last && Date.now() - Date.parse(last) < cfg.snapshot.reuseHours * 3600e3;
+  let snapshot = { reused: last ?? null };
+  if (o.snapshot !== false && (o.refresh || !fresh)) snapshot = await takeSnapshot(db);
+
+  const since = o.since
+    ?? (o.days && iso(daysAgo(o.days)))
+    ?? (db.snapshots.length >= 2 ? db.snapshots.at(-2).slice(0, 10) : null);
+  const meta = {
+    snapshot, snapshots: db.snapshots.length, first_snapshot: db.snapshots[0]?.slice(0, 10) ?? null,
+    added_after: since, regions, services, min_imdb: minImdb, min_votes: minVotes, min_age: o.min_age ?? cfg.minAge,
+  };
+  if (!since) return { ...meta, note: "Only a baseline snapshot exists. Titles added from now on show up on later runs.", titles: [] };
+
+  const added = [];
+  for (const [key, t] of Object.entries(db.titles)) {
+    const [type, id] = key.split(":");
+    if (!types.includes(type)) continue;
+    const addedTo = {};
+    for (const [seenKey, s] of Object.entries(t.seen)) {
+      const [region, svc] = seenKey.split("|");
+      // first > since: the snapshot taken on the `since` day itself is the comparison base.
+      if (s.baseline || s.first <= since || !regions.includes(region) || !services.includes(svc)) continue;
+      addedTo[seenKey] = s.first;
+    }
+    if (Object.keys(addedTo).length) added.push({ type, id: Number(id), category: "added", added: addedTo });
+  }
+
+  const omdb_failures = await addRatings(added);
+  const passing = added.filter((c) => passesScore(c, minImdb));
+  const records = (await pool(passing, 4, (c) => buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge })))
+    .filter((r) => r && r.ratings.imdb_votes >= minVotes)
+    .sort(byScore);
+  return {
+    ...meta, newly_listed: added.length, matching: records.length,
+    ...(omdb_failures.length && { omdb_failures }),
+    titles: compact(records.slice(0, limit)),
+  };
+}
+
+export async function recentReleases(o = {}) {
+  const regions = resolveRegions(o.regions);
+  const services = resolveServices(o.services);
+  const types = o.type && o.type !== "all" ? [o.type] : ["tv", "movie"];
+  const minImdb = o.min_imdb ?? cfg.minImdb;
+  const minVotes = o.min_votes ?? cfg.minImdbVotes;
+  const days = o.days ?? cfg.days;
+  const movieDays = o.movie_days ?? o.days ?? cfg.movieDays;
+  const limit = o.limit ?? 20;
+  const today = iso(new Date());
+  const start = iso(daysAgo(days));
+  const movieStart = iso(daysAgo(movieDays));
+
+  const candidates = new Map();
+  const add = (type, category, items) => {
+    for (const it of items) {
+      const key = `${type}:${it.id}`;
+      const c = candidates.get(key);
+      if (!c) candidates.set(key, { type, id: it.id, category });
+      else if (category === "new_series") c.category = category;
+    }
+  };
+  for (const region of regions) {
+    const ids = providerIds(region, services);
+    if (!ids.length) continue;
+    const base = {
+      with_watch_providers: ids.join("|"), watch_region: region, with_watch_monetization_types: ["flatrate"],
+      min_votes: cfg.minTmdbVotes, sort_by: "popularity.desc",
+    };
+    const pages = cfg.maxPagesPerQuery;
+    if (types.includes("tv")) {
+      add("tv", "new_series", await discoverAll("discover_tv", { ...base, release_date_gte: start, release_date_lte: today }, pages));
+      add("tv", "new_season", await discoverAll("discover_tv", {
+        ...base, air_date_gte: start, air_date_lte: today, release_date_lte: iso(daysAgo(days + 1)),
+      }, pages));
+    }
+    if (types.includes("movie")) {
+      add("movie", "movie", await discoverAll("discover_movies", { ...base, release_date_gte: movieStart, release_date_lte: today }, pages));
+    }
+  }
+
+  const all = [...candidates.values()];
+  const omdb_failures = await addRatings(all);
+  const passing = all.filter((c) => passesScore(c, minImdb));
+  const records = (await pool(passing, 4, async (c) => {
+    if (c.category === "new_season") {
+      // Keep only shows whose newest season premiered inside the window.
+      const full = await call("get_tv", { id: c.id, include_ratings: false });
+      const season = (full.seasons ?? [])
+        .filter((s) => s.season_number > 0 && s.air_date && s.air_date <= today).at(-1);
+      if (!season || season.air_date < start) return null;
+      c.season = season;
+    }
+    return buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge });
+  }))
+    .filter((r) => r && r.ratings.imdb_votes >= minVotes)
+    // availability is checked for all services; keep titles on a requested one.
+    .filter((r) => services.some((s) => r.availability[s]))
+    .sort(byScore);
+  return {
+    series_since: start, movies_since: movieStart, regions, services, min_imdb: minImdb, min_votes: minVotes, min_age: o.min_age ?? cfg.minAge,
+    candidates: all.length, matching: records.length,
+    ...(omdb_failures.length && { omdb_failures }),
+    titles: compact(records.slice(0, limit)),
+  };
+}

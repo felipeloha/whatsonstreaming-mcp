@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "tmdb": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "bin/run-tmdb.mjs"
+      ]
+    },
+    "trakt": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "bin/run-trakt.mjs"
+      ]
+    },
+    "streaming": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "mcp/streaming/server.mjs"
+      ]
+    }
+  }
+}

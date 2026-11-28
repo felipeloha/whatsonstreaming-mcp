@@ -1,0 +1,20 @@
+{
+  "name": "whatsonstreaming-mcp",
+  "description": "Claude Code MCP setup for finding what is new and good on your streaming services",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "trakt:auth": "node scripts/trakt-auth.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@kud/mcp-trakt": "1.5.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "tmdb-mcp": "0.15.0",
+    "zod": "4.6.7"
+  }
+}
