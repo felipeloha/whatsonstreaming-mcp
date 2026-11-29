@@ -4,16 +4,18 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { cfg } from "./lib.mjs";
+import { cfg, initServices } from "./lib.mjs";
 import { whatsNew, recentReleases } from "./core.mjs";
 
+await initServices();
 const services = Object.keys(cfg.services);
 const regions = Object.keys(cfg.regions);
+const servicesDoc = `Subset of: ${services.join(", ")} (default all).`;
 
 const common = {
   type: z.enum(["tv", "movie", "all"]).optional().describe("Default all."),
   regions: z.array(z.string()).optional().describe(`Countries to check. Configured: ${regions.join(", ")} (default all).${cfg.homeRegion ? ` ${cfg.homeRegion} is the user's home region; others may need a VPN.` : ""}`),
-  services: z.array(z.string()).optional().describe(`Subset of: ${services.join(", ")} (default all).`),
+  services: z.array(z.string()).optional().describe(servicesDoc),
   min_imdb: z.number().optional().describe(`Minimum IMDb rating. Default ${cfg.minImdb}.`),
   min_votes: z.number().int().optional().describe(`Minimum IMDb votes. Default ${cfg.minImdbVotes}.`),
   min_age: z.number().int().optional().describe(`Minimum age rating (DE FSK, else US/GB mapped to age). Default ${cfg.minAge}; 0 includes kids/family content. Unrated titles always pass.`),

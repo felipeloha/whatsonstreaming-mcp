@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import {
   ROOT, cfg, iso, daysAgo, log, call, tmdb, pool, discoverAll,
-  resolveRegions, resolveServices, providerIds, serviceOf, loadMyList, normTitle, resolveGenres,
+  resolveRegions, resolveServices, providerIds, serviceOf, loadMyList, normTitle, resolveGenres, initServices,
 } from "./lib.mjs";
 import { refreshDataset, datasetRatings } from "./imdb-dataset.mjs";
 
@@ -332,6 +332,7 @@ async function takeSnapshot(db) {
 // ------------------------------------------------------------------- public
 
 export async function whatsNew(o = {}) {
+  await initServices();
   const regions = resolveRegions(o.regions);
   const services = resolveServices(o.services);
   const types = o.type && o.type !== "all" ? [o.type] : ["tv", "movie"];
@@ -387,6 +388,7 @@ export async function whatsNew(o = {}) {
 }
 
 export async function recentReleases(o = {}) {
+  await initServices();
   const regions = resolveRegions(o.regions);
   const services = resolveServices(o.services);
   const types = o.type && o.type !== "all" ? [o.type] : ["tv", "movie"];

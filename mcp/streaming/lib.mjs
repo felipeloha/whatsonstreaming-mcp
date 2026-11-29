@@ -2,7 +2,7 @@
 // direct TMDB requests for data tmdb-mcp doesn't expose.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -90,9 +90,78 @@ export function resolveServices(services) {
 export const providerIds = (region, services) =>
   services.flatMap((s) => cfg.regions[region][s] ?? []);
 
-const nameToService = new Map(
-  Object.entries(cfg.services).flatMap(([svc, names]) => names.map((n) => [n, svc])));
+let nameToService = new Map();
 export const serviceOf = (providerName) => nameToService.get(providerName);
+
+// Builds cfg.regions {region: {service: [provider ids]}} and cfg.services {service: [provider names]}
+// from TMDB's provider list per region (cached 7 days in data/providers.json). Provider variants are
+// merged into one service ("HBO Max Amazon Channel" → HBO Max). cfg.services in config.json is either
+// - an allow list of service names (exact, case-insensitive), or
+// - "all": the cfg.maxServices most relevant per region (TMDB display priority) minus cfg.ignoreServices.
+// Rent/buy stores and free-only providers are skipped. cfg.missingServices lists allowed names TMDB doesn't know.
+const VARIANT = /\s+(amazon channel|apple tv channel|roku premium channel|standard with ads|basic with ads|with ads|premium plus|premium|essential|kids)$/i;
+const ALIASES = { "amazon prime video": "Prime Video" };
+const NOT_SUBSCRIPTION = /store|google play|youtube|microsoft|fandango|vudu|rakuten|chili|videobuster|maxdome|amazon video|redbox|plex|tubi|pluto|justwatch|free/i;
+export function serviceName(provider) {
+  let n = provider.trim(), prev;
+  do { prev = n; n = n.replace(VARIANT, ""); } while (n !== prev);
+  n = n.replace(/\s+plus$/i, "+"); // "Disney Plus" → "Disney+", "MGM Plus" → "MGM+"
+  return ALIASES[n.toLowerCase()] ?? n;
+}
+export const isIgnored = (svc) => (cfg.ignoreServices ?? []).some((p) => svc.toLowerCase().includes(p.toLowerCase()));
+
+let servicesReady;
+export function initServices() {
+  servicesReady ??= (async () => {
+    const allow = Array.isArray(cfg.services) ? new Map(cfg.services.map((n) => [serviceName(n).toLowerCase(), n])) : null;
+    const file = join(ROOT, "data", "providers.json");
+    const cache = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+    const regionList = Array.isArray(cfg.regions) ? cfg.regions : Object.keys(cfg.regions);
+    const variantsByRegion = {};
+    for (const r of regionList) {
+      if (!cache[r] || Date.now() - cache[r].at > 7 * 86400e3) {
+        const byId = new Map();
+        for (const t of ["movie", "tv"]) {
+          for (const p of (await tmdb(`/watch/providers/${t}?watch_region=${r}`)).results) {
+            byId.set(p.provider_id, [p.provider_id, p.provider_name, p.display_priorities?.[r] ?? 999]);
+          }
+        }
+        cache[r] = { at: Date.now(), providers: [...byId.values()].sort((a, b) => a[2] - b[2]) };
+      }
+      const variants = {};
+      for (const [id, name] of cache[r].providers) {
+        if (NOT_SUBSCRIPTION.test(name)) continue;
+        let svc = serviceName(name);
+        if (allow) {
+          if (!allow.has(svc.toLowerCase())) continue;
+          svc = allow.get(svc.toLowerCase()); // the spelling from config.json
+        } else if (isIgnored(svc)) continue;
+        (variants[svc] ??= []).push([id, name]);
+      }
+      variantsByRegion[r] = variants;
+    }
+    // A service in the top maxServices of any region is used in every region that has it
+    // (insertion order follows display priority, so the first services are the most relevant).
+    const top = allow ? null : new Set(Object.values(variantsByRegion).flatMap((v) => Object.keys(v).slice(0, cfg.maxServices ?? 25)));
+    const regions = {}, services = {};
+    for (const [r, variants] of Object.entries(variantsByRegion)) {
+      regions[r] = {};
+      for (const [svc, list] of Object.entries(variants)) {
+        if (top && !top.has(svc)) continue;
+        regions[r][svc] = list.map(([id]) => id);
+        for (const [, name] of list) (services[svc] ??= new Set()).add(name);
+      }
+    }
+    mkdirSync(join(ROOT, "data"), { recursive: true });
+    writeFileSync(file, JSON.stringify(cache));
+    cfg.regions = regions;
+    cfg.missingServices = allow ? [...allow.values()].filter((n) => !services[n]) : [];
+    if (cfg.missingServices.length) log(`services not found on TMDB: ${cfg.missingServices.join(", ")}`);
+    cfg.services = Object.fromEntries(Object.entries(services).map(([k, v]) => [k, [...v]]));
+    nameToService = new Map(Object.entries(cfg.services).flatMap(([svc, names]) => names.map((n) => [n, svc])));
+  })();
+  return servicesReady;
+}
 
 // data/my-list.md (gitignored, created when first needed): "- Title" lines under "## Seen" or "## Ignore".
 // "- Reacher [S3]" = seen up to season 3: hidden until a later season airs. Text after " -- " is a comment.

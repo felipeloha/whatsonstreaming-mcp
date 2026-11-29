@@ -9,6 +9,7 @@ Claude Code project for finding good movies and series on your streaming service
 - **Filters.** IMDb rating and vote count, minimum age (German FSK, else US/GB ratings mapped to an age), genres, services, countries, original language (exclude, or stricter IMDb minimum).
 - **Release dates per title.** Movies: first public showing (festival, platform), theatrical, digital per country. Series: first air date, latest season start, next episode.
 - **Seen / ignore list.** Titles in `data/my-list.md` are hidden from results; series only up to the season seen. Tell Claude "I've seen X" and it adds them.
+- **Services by name.** List the services you use (Netflix, HBO Max, WOW, Hulu, …); provider ids per country, ad tiers and Amazon/Apple channels are resolved automatically.
 - **Several countries.** Availability per service and country, e.g. for VPN users.
 
 ## Usage
@@ -62,8 +63,13 @@ Fill in `.env`:
 
 Edit `mcp/streaming/config.json`:
 
-- `regions`: countries to check, each mapping your services to TMDB provider ids. Ids differ by country (Prime Video is 9 in US/GB/DE, 119 in CO). Look them up with the `tmdb` tool `search_watch_providers`, or ask Claude to.
-- `services`: service name → provider names as TMDB's watch-provider data spells them.
+- `regions`: countries to check, e.g. `["DE", "US", "CO"]`.
+- `services`: allow list of service names, e.g. `["Netflix", "Prime Video", "Disney+", "Apple TV", "HBO Max", "Paramount+", "WOW", "Hulu"]`.
+  - Names as TMDB spells them, case-insensitive, with "Plus" written as "+" (Disney+, Paramount+, MGM+).
+  - Each name is resolved per country from TMDB's provider list. Variants count as the service: ad tiers ("Netflix Standard with Ads"), Amazon/Apple channels ("HBO Max Amazon Channel"), plans ("Paramount Plus Premium").
+  - A service a country doesn't have is skipped there. Names TMDB doesn't know are logged as `services not found on TMDB`.
+  - Provider lists are cached 7 days in `data/providers.json`. Ask Claude which services TMDB lists for a country.
+  - Alternative: `"all"` takes the `maxServices` (25) most relevant services per country by TMDB's display priority, minus `ignoreServices` (case-insensitive substrings). Includes many niche services.
 - `homeRegion`: your own country (others may need a VPN).
 - `excludeLanguages`: original languages (ISO 639-1) to drop, e.g. `["hi", "ta"]`.
 - `minImdbByLanguage`: stricter IMDb minimum per original language (ISO 639-1), e.g. `{"ko": 8.5}`.
@@ -83,7 +89,7 @@ Start Claude Code in this folder (`claude`). `/mcp` should list `tmdb` and `stre
 
 - The first `whats_new_on_streaming` call takes ~1 min and only stores a baseline. It reports nothing as added; Claude falls back to `recent_releases`.
 - From the next call (≥ 12 h later) on, titles that appeared since the previous snapshot are reported.
-- A full `recent_releases` run over 4 services in 3 countries takes ~30 s. OMDb requests are cached, so only titles not seen in the last days cost a request.
+- A full `recent_releases` run takes ~30 s to a few minutes, depending on window and filters. OMDb requests are cached, so only titles not seen in the last days cost a request.
 
 ### Trakt (optional)
 
@@ -105,7 +111,7 @@ Both tools of the `streaming` server return JSON title records. Shared parameter
 |---|---|---|
 | `type` | `all` | `tv`, `movie` or `all` |
 | `regions` | all configured | Country codes, e.g. `["DE"]` |
-| `services` | all configured | Service names from `config.json`, e.g. `["Netflix"]` |
+| `services` | all configured | Service names, fuzzy-matched, e.g. `["Netflix", "HBO Max"]` |
 | `min_imdb` | `minImdb` (7.0) | Minimum IMDb rating; 0 disables the filter |
 | `min_votes` | `minImdbVotes` (500) | Minimum IMDb vote count |
 | `min_age` | `minAge` (12) | Minimum age rating (DE FSK, else US/GB mapped to an age); 0 includes kids/family. Unrated titles pass |
@@ -168,7 +174,7 @@ Null and empty fields are omitted. `hidden_by_my_list` names titles dropped beca
 - Known false positive: a title that newly crosses 200 TMDB votes appears as added. These are mostly very recent releases.
 - "Added" is the date of the snapshot that first saw the title, not the exact day.
 
-A snapshot with 4 services in 3 countries is ~18k listings, ~900 TMDB requests, ~1 min.
+Snapshot time grows with services × countries. Reference: 4 services in 3 countries is ~18k listings, ~900 TMDB requests, ~1 min.
 
 ## Layout
 
@@ -183,6 +189,7 @@ bin/run-trakt.mjs               loads .env + Trakt tokens, refreshes the token, 
 scripts/trakt-auth.mjs          Trakt PKCE login
 scripts/verify.mjs              starts each server and runs sample calls
 data/catalog.json               catalog snapshots (gitignored)
+data/providers.json             TMDB provider lists per country (gitignored)
 data/my-list.md                 seen/ignored titles (gitignored)
 data/ratings-cache.json         OMDb results (gitignored)
 data/imdb-ratings.tsv.gz        IMDb ratings dataset, OMDb fallback (gitignored)
@@ -205,7 +212,7 @@ node mcp/streaming/cli.mjs recent_releases '{"type":"movie","min_age":16}'
 | `trakt` shows as failed in `/mcp` | Trakt not configured | Run `npm run trakt:auth`, or remove `trakt` from `.mcp.json` |
 | Servers missing from `/mcp` | Claude Code not started in this folder, or servers not approved | Start `claude` from the repo root; check `.claude/settings.json` |
 | Servers fail to start with "node: not found" | `node` not on the PATH Claude Code sees (common with nvm and the desktop app) | Replace `"command": "node"` in `.mcp.json` with the absolute path from `which node` |
-| A service never appears in results | Wrong provider id for that country | Look up ids with the `tmdb` tool `search_watch_providers` and fix `config.json` |
+| A service never appears in results | Name doesn't match TMDB's (see `services not found on TMDB` in the server log), or the provider list is outdated | Fix the name in `services`; delete `data/providers.json` to refresh the lists |
 | `npm run trakt:auth` fails with a redirect error | Redirect URI in the Trakt app doesn't match | Set it to exactly `http://localhost:8765/callback` |
 
 ## Limits

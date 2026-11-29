@@ -60,6 +60,11 @@ OMDb (IMDb/RT/Metacritic) free tier: 1,000 requests/day. Results are cached in `
 
 ## Changing services or regions
 
-Edit `mcp/streaming/config.json` (copy of `config.example.json`): `services` maps a service to TMDB provider names, `regions` maps each region's services to TMDB provider ids (ids differ by region, e.g. Prime Video is 9 in US/GB/DE, 119 in CO). Look up ids with the `tmdb` tool `search_watch_providers`. A newly added service or region becomes baseline on its first snapshot. Reconnect the server (`/mcp`) after editing.
+`mcp/streaming/config.json`:
+- `services`: allow list of service names (e.g. `"HBO Max"`, `"WOW"`). Provider ids per region, ad tiers and Amazon/Apple channels are resolved from TMDB automatically. When the user adds or drops a service, edit this list.
+- To find the right name: TMDB's provider list for a region (`/watch/providers/tv?watch_region=DE`, cached in `data/providers.json`), merged as described in the README ("Disney Plus" → "Disney+").
+- `"all"` instead of a list: top `maxServices` per region minus `ignoreServices`; noisy, only when the user wants everything.
+- `regions`: country codes.
+- A newly added service or region is baseline on its first snapshot. Reconnect the server (`/mcp`) after editing.
 
 Debug without Claude: `node mcp/streaming/cli.mjs whats_new '{"days":30}'` or `recent_releases '{"type":"tv"}'`.
