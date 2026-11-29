@@ -14,7 +14,13 @@ Both return raw title records (JSON). Choose what to show based on the request. 
 - **`whats_new_on_streaming`**: titles newly added to a service. Main answer to "what's new?". Each call snapshots all configured catalogs (~1 min, reused for 12 h) into `data/catalog.json` and compares with earlier snapshots. `days` / `since` widen the window. The first snapshot is a baseline: nothing counts as added until a later one. A title crossing the snapshot's TMDB vote threshold can appear as "added" though it was already listed; mostly very recent releases.
 - **`recent_releases`**: new series and new seasons (default last 90 days), movies (default last 180 days).
 
-Shared filters: `type`, `regions`, `services`, `min_imdb` (0 disables), `min_votes` (IMDb votes), `min_age` (DE FSK, else US/GB rating mapped to an age; 0 = include kids/family; unrated titles always pass), `limit` (default 20), `details` (adds overview, awards, ids; only when the user wants plots or more info, to save tokens).
+Shared filters: `type`, `regions`, `services`, `min_imdb` (0 disables), `min_votes` (IMDb votes), `min_age` (DE FSK, else US/GB rating mapped to an age; 0 = include kids/family; unrated titles always pass), `limit` (default 20), `details` (adds overview, awards, ids; only when the user wants plots or more info, to save tokens), `include_hidden`.
+
+## Seen / ignored titles (`data/my-list.md`)
+
+Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both tools before any OMDb lookup; the output names them in `hidden_by_my_list`. When the user says they've seen a title or don't want it, add it under `## Seen` or `## Ignore` as `- Title` (official title, as TMDB spells it). Create the file if missing, with `# My list`, `## Seen` and `## Ignore` headings. The file is re-read on every call. Pass `include_hidden: true` only if the user asks to see them.
+
+`minImdbByLanguage` in `config.json` sets a stricter IMDb minimum per original language (e.g. `{"ko": 8.5}` because the user only wants exceptional Korean titles).
 
 ## Flow for "what's new?"
 

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import {
   ROOT, cfg, iso, daysAgo, log, call, tmdb, pool, discoverAll,
-  resolveRegions, resolveServices, providerIds, serviceOf,
+  resolveRegions, resolveServices, providerIds, serviceOf, loadMyList, normTitle,
 } from "./lib.mjs";
 
 const DATA_DIR = join(ROOT, "data");
@@ -154,6 +154,23 @@ async function buildRecord(c, regions, { details, minAge }) {
 const compact = (v) => JSON.parse(JSON.stringify(v, (k, x) =>
   x === null || (Array.isArray(x) && !x.length) ? undefined : x));
 
+// Drops candidates on data/my-list.md before OMDb lookups; hidden titles are reported by name.
+function dropMyList(cands, o, hiddenOut) {
+  if (o.include_hidden) return cands;
+  const list = loadMyList();
+  return cands.filter((c) => {
+    if (!list.has(normTitle(c.title))) return true;
+    hiddenOut.add(c.title);
+    return false;
+  });
+}
+
+// Per-language stricter minimum (cfg.minImdbByLanguage, e.g. {"ko": 8.5}). min_imdb 0 disables it.
+function passesLanguage(rec, minImdb) {
+  const min = cfg.minImdbByLanguage?.[rec.original_language];
+  return !min || minImdb <= 0 || (rec.ratings.imdb ?? 0) >= min;
+}
+
 const byScore = (a, b) => (b.ratings.imdb ?? 0) - (a.ratings.imdb ?? 0) || b.ratings.imdb_votes - a.ratings.imdb_votes;
 
 // ------------------------------------------------------------------ snapshot
@@ -254,16 +271,19 @@ export async function whatsNew(o = {}) {
       if (s.baseline || s.first <= since || !regions.includes(region) || !services.includes(svc)) continue;
       addedTo[seenKey] = s.first;
     }
-    if (Object.keys(addedTo).length) added.push({ type, id: Number(id), category: "added", added: addedTo });
+    if (Object.keys(addedTo).length) added.push({ type, id: Number(id), title: t.title, category: "added", added: addedTo });
   }
 
-  const omdb_failures = await addRatings(added);
-  const passing = added.filter((c) => passesScore(c, minImdb));
+  const hidden = new Set();
+  const visible = dropMyList(added, o, hidden);
+  const omdb_failures = await addRatings(visible);
+  const passing = visible.filter((c) => passesScore(c, minImdb));
   const records = (await pool(passing, 4, (c) => buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge })))
-    .filter((r) => r && r.ratings.imdb_votes >= minVotes)
+    .filter((r) => r && r.ratings.imdb_votes >= minVotes && passesLanguage(r, minImdb))
     .sort(byScore);
   return {
     ...meta, newly_listed: added.length, matching: records.length,
+    ...(hidden.size && { hidden_by_my_list: [...hidden] }),
     ...(omdb_failures.length && { omdb_failures }),
     titles: compact(records.slice(0, limit)),
   };
@@ -287,7 +307,7 @@ export async function recentReleases(o = {}) {
     for (const it of items) {
       const key = `${type}:${it.id}`;
       const c = candidates.get(key);
-      if (!c) candidates.set(key, { type, id: it.id, category });
+      if (!c) candidates.set(key, { type, id: it.id, title: it.title ?? it.name, category });
       else if (category === "new_series") c.category = category;
     }
   };
@@ -310,7 +330,8 @@ export async function recentReleases(o = {}) {
     }
   }
 
-  const all = [...candidates.values()];
+  const hidden = new Set();
+  const all = dropMyList([...candidates.values()], o, hidden);
   const omdb_failures = await addRatings(all);
   const passing = all.filter((c) => passesScore(c, minImdb));
   const records = (await pool(passing, 4, async (c) => {
@@ -324,13 +345,14 @@ export async function recentReleases(o = {}) {
     }
     return buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge });
   }))
-    .filter((r) => r && r.ratings.imdb_votes >= minVotes)
+    .filter((r) => r && r.ratings.imdb_votes >= minVotes && passesLanguage(r, minImdb))
     // availability is checked for all services; keep titles on a requested one.
     .filter((r) => services.some((s) => r.availability[s]))
     .sort(byScore);
   return {
     series_since: start, movies_since: movieStart, regions, services, min_imdb: minImdb, min_votes: minVotes, min_age: o.min_age ?? cfg.minAge,
     candidates: all.length, matching: records.length,
+    ...(hidden.size && { hidden_by_my_list: [...hidden] }),
     ...(omdb_failures.length && { omdb_failures }),
     titles: compact(records.slice(0, limit)),
   };

@@ -13,6 +13,7 @@
     "Soap",
     "Kids"
   ],
+  "minImdbByLanguage": {},
   "homeRegion": "US",
   "snapshot": {
     "minTmdbVotes": 200,

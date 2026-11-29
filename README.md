@@ -8,6 +8,7 @@ Claude Code project for finding good movies and series on your streaming service
 - **Recent releases.** New series, new seasons (season premiered in the window), new movies.
 - **Filters.** IMDb rating and vote count, minimum age (German FSK, else US/GB ratings mapped to an age), genres, services, countries.
 - **Release dates per title.** Movies: first public showing (festival, platform), theatrical, digital per country. Series: first air date, latest season start, next episode.
+- **Seen / ignore list.** Titles in `data/my-list.md` are hidden from results. Tell Claude "I've seen X" and it adds them.
 - **Several countries.** Availability per service and country, e.g. for VPN users.
 
 ## Usage
@@ -63,6 +64,7 @@ Edit `mcp/streaming/config.json`:
 - `regions`: countries to check, each mapping your services to TMDB provider ids. Ids differ by country (Prime Video is 9 in US/GB/DE, 119 in CO). Look them up with the `tmdb` tool `search_watch_providers`, or ask Claude to.
 - `services`: service name → provider names as TMDB's watch-provider data spells them.
 - `homeRegion`: your own country (others may need a VPN).
+- `minImdbByLanguage`: stricter IMDb minimum per original language (ISO 639-1), e.g. `{"ko": 8.5}`.
 - Defaults: `minImdb` 7.0, `minImdbVotes` 500, `minAge` 12, `excludeGenres`, time windows.
 
 Check the servers:
@@ -105,6 +107,7 @@ Both tools of the `streaming` server return JSON title records. Shared parameter
 | `min_age` | `minAge` (12) | Minimum age rating (DE FSK, else US/GB mapped to an age); 0 includes kids/family. Unrated titles pass |
 | `limit` | 20 | Max titles, best IMDb first |
 | `details` | false | Adds overview, awards, ids, TMDB link |
+| `include_hidden` | false | Include titles from `data/my-list.md` |
 
 `whats_new_on_streaming` also takes:
 
@@ -122,7 +125,24 @@ Each record contains: `category` (`added`, `new_series`, `new_season`, `movie`),
 - Movies: `first_release` + `first_release_info` (e.g. "premiere, IT, Venice International Film Festival"), `premiere`, `theatrical`, `digital`, `by_region` (theatrical and digital dates per country), `added_to_service`.
 - Series: `first_air`, `last_air`, `latest_season`, `next_episode`, `added_to_service`.
 
-Null and empty fields are omitted. `omdb_failures` appears when IMDb lookups failed.
+Null and empty fields are omitted. `hidden_by_my_list` names titles dropped because of `data/my-list.md`. `omdb_failures` appears when IMDb lookups failed.
+
+## Seen / ignore list
+
+`data/my-list.md` (local data, gitignored, re-read on every call). Claude creates and edits it; no setup needed:
+
+```markdown
+## Seen
+- Slow Horses
+- The Diplomat -- text after " -- " is a comment
+
+## Ignore
+- Outer Banks
+```
+
+- Matching is by title (case, accents and punctuation ignored), against the TMDB title.
+- Listed titles are dropped before OMDb lookups, so they cost no requests.
+- A listed series stays hidden when a new season comes out. Remove the line to see it again.
 
 ## How "newly added" works
 
@@ -148,6 +168,7 @@ bin/run-trakt.mjs               loads .env + Trakt tokens, refreshes the token, 
 scripts/trakt-auth.mjs          Trakt PKCE login
 scripts/verify.mjs              starts each server and runs sample calls
 data/catalog.json               catalog snapshots (gitignored)
+data/my-list.md                 seen/ignored titles (gitignored)
 ```
 
 Everything stays in this folder: secrets in `.env` and `.secrets/`, npm cache in `.npm-cache/` (via `.npmrc`), no global installs. `@kud/mcp-trakt`'s own `setup` command stores tokens in the macOS Keychain; `scripts/trakt-auth.mjs` replaces it.

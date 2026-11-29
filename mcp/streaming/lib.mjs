@@ -93,3 +93,21 @@ export const providerIds = (region, services) =>
 const nameToService = new Map(
   Object.entries(cfg.services).flatMap(([svc, names]) => names.map((n) => [n, svc])));
 export const serviceOf = (providerName) => nameToService.get(providerName);
+
+// data/my-list.md (gitignored, created when first needed): titles to hide, as "- Title" lines under "## Seen" or "## Ignore".
+// Re-read on every call so edits apply without reconnecting.
+export const MY_LIST = join(ROOT, "data", "my-list.md");
+export const normTitle = (s) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export function loadMyList() {
+  const hidden = new Map();
+  if (!existsSync(MY_LIST)) return hidden;
+  let section = null;
+  for (const line of readFileSync(MY_LIST, "utf8").split("\n")) {
+    const h = line.match(/^#+\s*(.+)/);
+    if (h) { section = /seen|ignore/i.test(h[1]) ? h[1].trim().toLowerCase() : null; continue; }
+    const item = section && line.match(/^\s*[-*]\s+(.+?)\s*$/);
+    // Text after " -- " or " # " is a comment.
+    if (item) hidden.set(normTitle(item[1].split(/\s+(?:--|#)\s+/)[0]), section.startsWith("seen") ? "seen" : "ignore");
+  }
+  return hidden;
+}
