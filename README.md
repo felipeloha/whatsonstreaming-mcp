@@ -64,6 +64,7 @@ Edit `mcp/streaming/config.json`:
 - `regions`: countries to check, each mapping your services to TMDB provider ids. Ids differ by country (Prime Video is 9 in US/GB/DE, 119 in CO). Look them up with the `tmdb` tool `search_watch_providers`, or ask Claude to.
 - `services`: service name → provider names as TMDB's watch-provider data spells them.
 - `homeRegion`: your own country (others may need a VPN).
+- `excludeLanguages`: original languages (ISO 639-1) to drop, e.g. `["hi", "ta"]`.
 - `minImdbByLanguage`: stricter IMDb minimum per original language (ISO 639-1), e.g. `{"ko": 8.5}`.
 - `tmdbPrefilterMargin` (1.0): skip the IMDb lookup when the TMDB score is more than this below `minImdb`.
 - Defaults: `minImdb` 7.0, `minImdbVotes` 500, `minAge` 12, `excludeGenres`, time windows.

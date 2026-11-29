@@ -29,7 +29,7 @@ ratings {imdb, imdb_votes, rotten_tomatoes, metacritic, tmdb, tmdb_votes}, avail
 - movie: first_release (earliest anywhere, ~when it was made public) + first_release_info (type, country, festival/service), premiere, theatrical, digital (earliest VOD/streaming), by_region {theatrical, digital[]}; runtime_min
 - tv: first_air, last_air, latest_season {season_number, air_date, episode_count}, next_episode; status, seasons_total, episode_runtime_min, networks
 - added_to_service {"REGION|Service": date} for titles newly added (date = snapshot that first saw it).
-Excludes genres: ${cfg.excludeGenres.join(", ")}.${Object.keys(cfg.minImdbByLanguage ?? {}).length ? ` Stricter IMDb minimum by original language: ${JSON.stringify(cfg.minImdbByLanguage)}.` : ""}
+Excludes genres: ${cfg.excludeGenres.join(", ")}.${cfg.excludeLanguages?.length ? ` Excludes original languages: ${cfg.excludeLanguages.join(", ")}.` : ""}${Object.keys(cfg.minImdbByLanguage ?? {}).length ? ` Stricter IMDb minimum by original language: ${JSON.stringify(cfg.minImdbByLanguage)}.` : ""}
 Titles in data/my-list.md ("## Seen" / "## Ignore" sections, "- Title" lines) are hidden; "- Title [S3]" hides a series only until season 4 airs (then seen_up_to_season is set). Edit that file to add seen titles. ratings_lookups shows cached/prefiltered/omdb_requests/dataset_fallback. omdb_failures is present when OMDb failed; those titles have ratings.imdb_source "imdb-dataset" (no RT/Metacritic).`;
 
 const server = new McpServer({ name: "streaming", version: "1.0.0" });

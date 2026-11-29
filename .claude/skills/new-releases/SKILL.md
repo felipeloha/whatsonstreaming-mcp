@@ -20,7 +20,7 @@ Shared filters: `type`, `genres` (names, e.g. `["action","thriller"]`; use it wh
 
 Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both tools before any OMDb lookup; the output names them in `hidden_by_my_list`. When the user says they've seen a title or don't want it, add it under `## Seen` or `## Ignore` as `- Title` (official title, as TMDB spells it). For series always record the season seen: `- Reacher [S3]` (ask if unclear; "seen it" for a current show means up to the latest aired season). The series then reappears with `seen_up_to_season` when a later season airs; without the marker it is hidden for good. Update the marker when the user watches a newer season. Create the file if missing, with `# My list`, `## Seen` and `## Ignore` headings. The file is re-read on every call. Pass `include_hidden: true` only if the user asks to see them.
 
-`minImdbByLanguage` in `config.json` sets a stricter IMDb minimum per original language (e.g. `{"ko": 8.5}` because the user only wants exceptional Korean titles).
+`excludeLanguages` in `config.json` drops original languages entirely (user: no Hindi, Tamil, Malayalam, Telugu). `minImdbByLanguage` sets a stricter IMDb minimum per original language (e.g. `{"ko": 8.5}` because the user only wants exceptional Korean titles).
 
 ## Flow for "what's new?"
 
@@ -30,7 +30,16 @@ Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both 
 
 ## Presenting
 
-No fixed format. Pick the columns the request needs; the user may ask for different ones each time. Default when nothing is specified: a table with title, format (movie / new series / new season / added), age rating, first release, release dates, genres, IMDb (votes), platform (service + countries).
+No fixed format. Pick the columns the request needs; the user may ask for different ones each time. Default when nothing is specified (the user's standard table):
+
+| Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
+
+- Format: movie / new series / S5 (new season) / added.
+- Genre: `genres`, shortened (Action & Adventure → Action, Sci-Fi & Fantasy → Sci-Fi, War & Politics → War).
+- Started: series `dates.first_air`; movies `dates.first_release`.
+- Latest release: series `dates.latest_season.air_date`; movies `dates.digital` (streaming); added titles may show `added_to_service`.
+- Where: service + countries; note when not in the home region.
+Add columns (cast, plot) only when asked.
 
 Dates:
 - Movies: `dates.first_release` + `first_release_info` (when and where it was first shown, often a festival), `dates.theatrical`, `dates.digital` (first VOD/streaming release; per country in `by_region`), and for added titles `dates.added_to_service`.

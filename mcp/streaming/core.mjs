@@ -250,8 +250,10 @@ function seasonCheck(c, rec, hiddenOut) {
   return null;
 }
 
-// Per-language stricter minimum (cfg.minImdbByLanguage, e.g. {"ko": 8.5}). min_imdb 0 disables it.
+// cfg.excludeLanguages drops original languages entirely. Per-language stricter minimum
+// (cfg.minImdbByLanguage, e.g. {"ko": 8.5}); min_imdb 0 disables that one.
 function passesLanguage(rec, minImdb) {
+  if (cfg.excludeLanguages?.includes(rec.original_language)) return false;
   const min = cfg.minImdbByLanguage?.[rec.original_language];
   return !min || minImdb <= 0 || (rec.ratings.imdb ?? 0) >= min;
 }
