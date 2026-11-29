@@ -4,6 +4,7 @@
   "minImdb": 7.0,
   "minImdbVotes": 500,
   "minAge": 12,
+  "tmdbPrefilterMargin": 1.0,
   "minTmdbVotes": 5,
   "maxPagesPerQuery": 5,
   "excludeGenres": [

@@ -25,7 +25,7 @@ Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both 
 ## Flow for "what's new?"
 
 1. Call `whats_new_on_streaming`. If it only has a baseline or few titles, also call `recent_releases` and say why.
-2. If `omdb_failures` is present, say so: titles are missing because IMDb lookups failed (OMDb free tier: 1,000/day).
+2. If `omdb_failures` is present, say so briefly: OMDb failed, IMDb scores came from the IMDb dataset, RT/Metacritic are missing.
 3. Present, then offer to narrow down: mood, genre, series vs. movie, length, language, home region only.
 
 ## Presenting
@@ -45,7 +45,7 @@ Other notes:
 
 ## Cost
 
-OMDb (IMDb/RT/Metacritic) free tier: 1,000 requests/day. `whats_new_on_streaming` uses ~1 per newly added title; `recent_releases` uses ~1 per candidate (several hundred with many services and regions). Narrow `type`, `regions` or `services` for follow-ups.
+OMDb (IMDb/RT/Metacritic) free tier: 1,000 requests/day. Results are cached in `data/ratings-cache.json` (2–7 days); titles excluded by `genres` or far below `min_imdb` on TMDB aren't looked up. `ratings_lookups` in the output shows the split. When OMDb fails, IMDb rating + votes come from IMDb's dataset (`ratings.imdb_source: "imdb-dataset"`, no RT/Metacritic). Test code changes with narrow queries (one service, one region).
 
 ## Changing services or regions
 

@@ -65,6 +65,7 @@ Edit `mcp/streaming/config.json`:
 - `services`: service name → provider names as TMDB's watch-provider data spells them.
 - `homeRegion`: your own country (others may need a VPN).
 - `minImdbByLanguage`: stricter IMDb minimum per original language (ISO 639-1), e.g. `{"ko": 8.5}`.
+- `tmdbPrefilterMargin` (1.0): skip the IMDb lookup when the TMDB score is more than this below `minImdb`.
 - Defaults: `minImdb` 7.0, `minImdbVotes` 500, `minAge` 12, `excludeGenres`, time windows.
 
 Check the servers:
@@ -79,7 +80,7 @@ Start Claude Code in this folder (`claude`). `/mcp` should list `tmdb` and `stre
 
 - The first `whats_new_on_streaming` call takes ~1 min and only stores a baseline. It reports nothing as added; Claude falls back to `recent_releases`.
 - From the next call (≥ 12 h later) on, titles that appeared since the previous snapshot are reported.
-- A full `recent_releases` run over 4 services in 3 countries takes ~30 s and several hundred OMDb requests.
+- A full `recent_releases` run over 4 services in 3 countries takes ~30 s. OMDb requests are cached, so only titles not seen in the last days cost a request.
 
 ### Trakt (optional)
 
@@ -147,6 +148,14 @@ Null and empty fields are omitted. `hidden_by_my_list` names titles dropped beca
 - Matching is by title (case, accents and punctuation ignored), against the TMDB title.
 - Hidden-for-good titles are dropped before OMDb lookups. Series with a season marker still cost one lookup.
 
+## Ratings
+
+- IMDb rating, votes, Rotten Tomatoes, Metacritic and awards come from OMDb, one request per title.
+- Results are cached in `data/ratings-cache.json`: 7 days, 2 days for titles with < 5,000 IMDb votes. Quota and network errors aren't cached.
+- No request for titles excluded by genre or whose TMDB score is far below `minImdb` (`tmdbPrefilterMargin`).
+- Fallback when OMDb fails (daily limit, outage): IMDb's [non-commercial ratings dataset](https://developer.imdb.com/non-commercial-datasets/) (`data/imdb-ratings.tsv.gz`, ~9 MB, downloaded at most once a day). It has IMDb rating and votes only; such records carry `ratings.imdb_source: "imdb-dataset"`.
+- Each response reports `ratings_lookups`: `cached`, `prefiltered`, `omdb_requests`, `dataset_fallback`.
+
 ## How "newly added" works
 
 - Each `whats_new_on_streaming` call fetches every configured catalog (region × service × movie/tv, titles with ≥ 200 TMDB votes) via TMDB discover. Snapshots younger than 12 h are reused.
@@ -172,6 +181,8 @@ scripts/trakt-auth.mjs          Trakt PKCE login
 scripts/verify.mjs              starts each server and runs sample calls
 data/catalog.json               catalog snapshots (gitignored)
 data/my-list.md                 seen/ignored titles (gitignored)
+data/ratings-cache.json         OMDb results (gitignored)
+data/imdb-ratings.tsv.gz        IMDb ratings dataset, OMDb fallback (gitignored)
 ```
 
 Everything stays in this folder: secrets in `.env` and `.secrets/`, npm cache in `.npm-cache/` (via `.npmrc`), no global installs. `@kud/mcp-trakt`'s own `setup` command stores tokens in the macOS Keychain; `scripts/trakt-auth.mjs` replaces it.
@@ -186,7 +197,7 @@ node mcp/streaming/cli.mjs recent_releases '{"type":"movie","min_age":16}'
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| All IMDb scores missing, few or no results, `omdb_failures` in output | OMDb daily limit (1,000) reached | Wait for the reset, or pass `min_imdb: 0` to list unrated titles |
+| `omdb_failures` and `imdb_source: "imdb-dataset"` in output | OMDb daily limit (1,000) reached or OMDb down | Nothing to do: IMDb scores come from the dataset; RT/Metacritic return after the reset |
 | `whats_new_on_streaming` returns nothing | Only a baseline snapshot exists | Ask again ≥ 12 h later, or use `recent_releases` |
 | `trakt` shows as failed in `/mcp` | Trakt not configured | Run `npm run trakt:auth`, or remove `trakt` from `.mcp.json` |
 | Servers missing from `/mcp` | Claude Code not started in this folder, or servers not approved | Start `claude` from the repo root; check `.claude/settings.json` |
@@ -196,7 +207,7 @@ node mcp/streaming/cli.mjs recent_releases '{"type":"movie","min_age":16}'
 
 ## Limits
 
-- OMDb free tier: 1,000 requests/day, about one per candidate title. A full `recent_releases` run over many services and countries can use 500+. When OMDb fails, results include `omdb_failures` and unrated titles drop out.
+- OMDb free tier: 1,000 requests/day. With the cache, a first wide run can use a few hundred; repeats use few. Beyond the limit, IMDb scores come from the IMDb dataset.
 - Availability is JustWatch data via TMDB. It updates roughly daily and sometimes flaps.
 - Trakt access tokens last 7 days. The wrapper refreshes them on start when less than 24 h remain.
 
@@ -205,6 +216,7 @@ node mcp/streaming/cli.mjs recent_releases '{"type":"movie","min_age":16}'
 - This product uses the TMDB API but is not endorsed or certified by TMDB. https://www.themoviedb.org
 - Streaming availability: [JustWatch](https://www.justwatch.com), via TMDB.
 - IMDb, Rotten Tomatoes and Metacritic ratings: [OMDb API](https://www.omdbapi.com) (free key for non-commercial use).
+- Fallback IMDb ratings: information courtesy of IMDb (https://www.imdb.com), [non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/), personal use.
 - Watch history: [Trakt](https://trakt.tv) (optional).
 
 Check each service's terms before using this beyond personal use.

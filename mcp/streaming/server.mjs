@@ -30,7 +30,7 @@ ratings {imdb, imdb_votes, rotten_tomatoes, metacritic, tmdb, tmdb_votes}, avail
 - tv: first_air, last_air, latest_season {season_number, air_date, episode_count}, next_episode; status, seasons_total, episode_runtime_min, networks
 - added_to_service {"REGION|Service": date} for titles newly added (date = snapshot that first saw it).
 Excludes genres: ${cfg.excludeGenres.join(", ")}.${Object.keys(cfg.minImdbByLanguage ?? {}).length ? ` Stricter IMDb minimum by original language: ${JSON.stringify(cfg.minImdbByLanguage)}.` : ""}
-Titles in data/my-list.md ("## Seen" / "## Ignore" sections, "- Title" lines) are hidden; "- Title [S3]" hides a series only until season 4 airs (then seen_up_to_season is set). Edit that file to add seen titles. omdb_failures is present when IMDb lookups failed (e.g. daily limit), which drops titles.`;
+Titles in data/my-list.md ("## Seen" / "## Ignore" sections, "- Title" lines) are hidden; "- Title [S3]" hides a series only until season 4 airs (then seen_up_to_season is set). Edit that file to add seen titles. ratings_lookups shows cached/prefiltered/omdb_requests/dataset_fallback. omdb_failures is present when OMDb failed; those titles have ratings.imdb_source "imdb-dataset" (no RT/Metacritic).`;
 
 const server = new McpServer({ name: "streaming", version: "1.0.0" });
 
@@ -57,7 +57,7 @@ ${recordDoc}`,
 
 server.registerTool("recent_releases", {
   description: `Recently RELEASED titles on the user's streaming services: new series and new seasons (default last ${cfg.days} days) and movies (default last ${cfg.movieDays} days, since cinema releases reach streaming later).
-Categories: new_series, new_season, movie. Uses ~1 OMDb request per candidate (free tier 1,000/day): narrow type/regions/services when possible.
+Categories: new_series, new_season, movie. IMDb ratings via OMDb (cached 2-7 days; falls back to the IMDb dataset when OMDb fails). Use genres to narrow when the user names genres.
 ${recordDoc}`,
   inputSchema: {
     ...common,

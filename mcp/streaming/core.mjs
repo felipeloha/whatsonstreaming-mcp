@@ -5,35 +5,103 @@ import {
   ROOT, cfg, iso, daysAgo, log, call, tmdb, pool, discoverAll,
   resolveRegions, resolveServices, providerIds, serviceOf, loadMyList, normTitle, resolveGenres,
 } from "./lib.mjs";
+import { refreshDataset, datasetRatings } from "./imdb-dataset.mjs";
 
 const DATA_DIR = join(ROOT, "data");
 const DB_FILE = join(DATA_DIR, "catalog.json");
 
 // ---------------------------------------------------------------- enrichment
 
-// One OMDb request per title. Returns OMDb failure reasons (other than "not found").
-async function addRatings(cands) {
-  const failures = new Map();
+const RATINGS_FILE = join(DATA_DIR, "ratings-cache.json");
+const DAY = 86400e3;
+// IMDb scores barely move once a title has votes; young titles (few votes) are refreshed sooner.
+const ratingsTtl = (e) => (e.votes != null && e.votes < 5000 ? 2 : 7) * DAY;
+
+function loadRatingsCache() {
+  return existsSync(RATINGS_FILE) ? JSON.parse(readFileSync(RATINGS_FILE, "utf8")) : {};
+}
+function saveRatingsCache(cache) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(RATINGS_FILE + ".tmp", JSON.stringify(cache));
+  renameSync(RATINGS_FILE + ".tmp", RATINGS_FILE);
+}
+
+// One OMDb request by IMDb id. Throws on quota/network errors so they aren't cached.
+async function omdb(imdbId) {
+  const res = await fetch(`https://www.omdbapi.com/?i=${imdbId}&apikey=${process.env.OMDB_API_KEY}`);
+  const j = await res.json().catch(() => ({}));
+  if (j.Response === "False") {
+    if (/not found|incorrect imdb id/i.test(j.Error ?? "")) return { imdb: null };
+    throw new Error(`OMDb: ${j.Error ?? res.status}`);
+  }
+  if (!res.ok) throw new Error(`OMDb: HTTP ${res.status}`);
+  const num = (v) => (v && v !== "N/A" ? Number(String(v).replace(/[^\d.]/g, "")) : null);
+  return {
+    imdb: num(j.imdbRating), votes: num(j.imdbVotes), metacritic: num(j.Metascore),
+    rt: j.Ratings?.find((x) => x.Source === "Rotten Tomatoes")?.Value ?? null,
+    awards: j.Awards && j.Awards !== "N/A" ? j.Awards : null,
+  };
+}
+
+// Sets c.genres, c.tmdb {avg, votes} and c.omdb / c.imdb. OMDb is queried only for titles that
+// pass the genre filters, aren't cached (data/ratings-cache.json), and whose TMDB score is
+// within cfg.tmdbPrefilterMargin of minImdb. If OMDb fails, IMDb rating + votes come from the
+// IMDb dataset (no RT/Metacritic/awards). Returns OMDb failure reasons and usage counts.
+async function addRatings(cands, { minImdb, genreNames }) {
+  const datasetReady = refreshDataset();
   for (const type of ["tv", "movie"]) {
     const list = cands.filter((c) => c.type === type);
     const batches = [];
     for (let i = 0; i < list.length; i += 20) batches.push(list.slice(i, i + 20));
     await pool(batches, 2, async (batch) => {
-      const r = await call(type === "tv" ? "get_tv_shows" : "get_movies", {
-        ids: batch.map((c) => c.id), include_ratings: true,
-      });
+      const r = await call(type === "tv" ? "get_tv_shows" : "get_movies", { ids: batch.map((c) => c.id), include_ratings: false });
       const byId = new Map(batch.map((c) => [c.id, c]));
       for (const card of r.results) {
         const c = byId.get(card.id);
         if (!c) continue;
         c.genres = card.genres ?? [];
-        c.imdb = parseFloat(card.ratings?.imdb_rating) || null;
-        const reason = card.ratings?.found === false && card.ratings.reason;
-        if (reason && !/not found/i.test(reason)) failures.set(reason, (failures.get(reason) ?? 0) + 1);
+        c.tmdb = { avg: card.vote_average, votes: card.vote_count };
       }
     });
   }
-  return [...failures].map(([reason, count]) => ({ reason: reason.slice(0, 200), titles: count }));
+
+  const cache = loadRatingsCache();
+  const margin = cfg.tmdbPrefilterMargin ?? 1.0;
+  const failures = new Map();
+  const usage = { cached: 0, prefiltered: 0, omdb_requests: 0, dataset_fallback: 0 };
+  const todo = [];
+  for (const c of cands) {
+    if (!passesScore(c, 0, genreNames)) continue;
+    const hit = cache[`${c.type}:${c.id}`];
+    if (hit && Date.now() - hit.at < ratingsTtl(hit)) { c.omdb = hit; usage.cached++; continue; }
+    // A TMDB score well below the IMDb minimum (with enough votes to mean something) rarely ends up above it.
+    if (minImdb > 0 && c.tmdb?.votes >= 50 && c.tmdb.avg < minImdb - margin) { usage.prefiltered++; continue; }
+    todo.push(c);
+  }
+  let quotaHit = false;
+  const fail = (reason) => failures.set(reason, (failures.get(reason) ?? 0) + 1);
+  await datasetReady;
+  await pool(todo, 4, async (c) => {
+    const { imdb_id } = await tmdb(`/${c.type}/${c.id}/external_ids`).catch(() => ({}));
+    if (!imdb_id) return fail("no IMDb id on TMDB");
+    if (!quotaHit) {
+      try {
+        usage.omdb_requests++;
+        c.omdb = { ...(await omdb(imdb_id)), at: Date.now() };
+        cache[`${c.type}:${c.id}`] = c.omdb;
+        return;
+      } catch (e) {
+        // After the daily limit, the remaining titles go straight to the dataset.
+        if (/limit/i.test(e.message)) quotaHit = true;
+        fail(e.message.slice(0, 200));
+      }
+    }
+    const d = (await datasetRatings())?.get(imdb_id);
+    if (d) { c.omdb = { ...d, source: "imdb-dataset" }; usage.dataset_fallback++; }
+  });
+  saveRatingsCache(cache);
+  for (const c of cands) c.imdb = c.omdb?.imdb ?? null;
+  return { omdb_failures: [...failures].map(([reason, titles]) => ({ reason, titles })), usage };
 }
 
 // genreNames: Map type → Set of genre names (from the genres parameter), or null.
@@ -103,11 +171,11 @@ function ageRating(certs = {}) {
 
 // Full record, or null if below minAge. Second OMDb lookup is usually served from tmdb-mcp's cache.
 async function buildRecord(c, regions, { details, minAge }) {
-  const full = await call(c.type === "tv" ? "get_tv" : "get_movie", { id: c.id });
+  const full = await call(c.type === "tv" ? "get_tv" : "get_movie", { id: c.id, include_ratings: false });
   const age = ageRating(full.certifications);
   // Unrated titles pass: common for very new or non-Western titles.
   if (minAge > 0 && age && age.age < minAge) return null;
-  const r = full.ratings ?? {};
+  const r = c.omdb ?? {};
   const rec = {
     category: c.category,
     type: c.type,
@@ -118,10 +186,12 @@ async function buildRecord(c, regions, { details, minAge }) {
     origin_country: full.origin_country,
     genres: full.genres,
     ratings: {
-      imdb: parseFloat(r.imdb_rating) || null,
-      imdb_votes: parseInt(String(r.imdb_votes ?? "0").replace(/\D/g, ""), 10) || 0,
-      rotten_tomatoes: r.rotten_tomatoes ?? null,
-      metacritic: r.metascore ?? null,
+      imdb: r.imdb ?? null,
+      imdb_votes: r.votes ?? 0,
+      rotten_tomatoes: r.rt ?? null,
+      metacritic: r.metacritic ?? null,
+      // "imdb-dataset" when OMDb failed: IMDb rating only, no RT/Metacritic.
+      imdb_source: r.source ?? null,
       tmdb: full.vote_average, tmdb_votes: full.vote_count,
     },
     availability: await availability(c.type, c.id, regions),
@@ -298,8 +368,8 @@ export async function whatsNew(o = {}) {
 
   const hidden = new Set();
   const visible = dropMyList(added, o, hidden);
-  const omdb_failures = await addRatings(visible);
   const genreNames = await genreFilter(types, o.genres);
+  const { omdb_failures, usage } = await addRatings(visible, { minImdb, genreNames });
   const passing = visible.filter((c) => passesScore(c, minImdb, genreNames));
   const records = (await pool(passing, 4, async (c) =>
     seasonCheck(c, await buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge }), hidden)))
@@ -308,6 +378,7 @@ export async function whatsNew(o = {}) {
   return {
     ...meta, newly_listed: added.length, matching: records.length,
     ...(hidden.size && { hidden_by_my_list: [...hidden] }),
+    ratings_lookups: usage,
     ...(omdb_failures.length && { omdb_failures }),
     titles: compact(records.slice(0, limit)),
   };
@@ -363,7 +434,7 @@ export async function recentReleases(o = {}) {
 
   const hidden = new Set();
   const all = dropMyList([...candidates.values()], o, hidden);
-  const omdb_failures = await addRatings(all);
+  const { omdb_failures, usage } = await addRatings(all, { minImdb, genreNames });
   const passing = all.filter((c) => passesScore(c, minImdb, genreNames));
   const records = (await pool(passing, 4, async (c) => {
     if (c.category === "new_season") {
@@ -384,6 +455,7 @@ export async function recentReleases(o = {}) {
     series_since: start, movies_since: movieStart, regions, services, min_imdb: minImdb, min_votes: minVotes, min_age: o.min_age ?? cfg.minAge,
     candidates: all.length, matching: records.length,
     ...(hidden.size && { hidden_by_my_list: [...hidden] }),
+    ratings_lookups: usage,
     ...(omdb_failures.length && { omdb_failures }),
     titles: compact(records.slice(0, limit)),
   };
