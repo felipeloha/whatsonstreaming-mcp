@@ -1,14 +1,14 @@
 # whatsonstreaming-mcp
 
-Claude Code project for finding good movies and series on your streaming services. Ask "what's new on streaming?" in this folder; Claude queries the MCP servers below and answers with the columns you ask for.
+Claude Code project for finding good movies and series on your streaming services. Ask "what's new on streaming?" in this folder; Claude queries the MCP servers below and answers with a table (standard columns, or the ones you ask for).
 
 ## What it does
 
 - **Newly added to your services, any release year.** No free API exposes when a title was added to a service. The `streaming` server snapshots the catalogs of your services per country and diffs against the previous snapshot.
 - **Recent releases.** New series, new seasons (season premiered in the window), new movies.
-- **Filters.** IMDb rating and vote count, minimum age (German FSK, else US/GB ratings mapped to an age), genres, services, countries.
+- **Filters.** IMDb rating and vote count, minimum age (German FSK, else US/GB ratings mapped to an age), genres, services, countries, original language (exclude, or stricter IMDb minimum).
 - **Release dates per title.** Movies: first public showing (festival, platform), theatrical, digital per country. Series: first air date, latest season start, next episode.
-- **Seen / ignore list.** Titles in `data/my-list.md` are hidden from results. Tell Claude "I've seen X" and it adds them.
+- **Seen / ignore list.** Titles in `data/my-list.md` are hidden from results; series only up to the season seen. Tell Claude "I've seen X" and it adds them.
 - **Several countries.** Availability per service and country, e.g. for VPN users.
 
 ## Usage
@@ -20,19 +20,20 @@ Start `claude` in this folder and ask in plain language. Examples:
 - "Movies from the last 2 years, 16+, no horror, with director and cast"
 - "What was added to Disney+ this month? Show when each film was first shown and when it came to streaming"
 
-Claude picks the columns from the question. Example answer:
+Standard table (other columns on request). Started = first air / first release; Latest release = latest season start / streaming release. Example answer:
 
-| Movie | Genre | First shown | Streaming | Rating | Age | Where |
-|---|---|---|---|---|---|---|
-| Toy Story 5 (2026) | Animation, Family | 2026-06-09, premiere | 2026-08-18 | IMDb 7.4 (82k) | FSK 0 | Disney+ (DE, US, CO) |
-| Frankenstein (2025) | Drama, Fantasy | 2025-08-30, Venice Film Festival | 2025-11-06 | TMDB 7.6 (4.1k) | FSK 16 | Netflix (DE, US, CO) |
+| Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
+|---|---|---|---|---|---|---|---|
+| Slow Horses | S6 | Crime, Drama, Mystery | 2022-04 | 2026-09 | 8.4 (173k) | 16 | Apple TV |
+| Fallout | S2 | Action, Sci-Fi, Drama | 2024-04 | 2025-12 | 8.3 (409k) | 16 | Prime Video |
+| F1 | Movie | Action, Drama | 2025-06 | 2025-06 | 7.6 (404k) | 12 | Apple TV |
 
 ## Servers
 
 | Server | Source | Purpose | Credentials |
 |---|---|---|---|
-| `streaming` | `mcp/streaming/` (this repo) | `whats_new_on_streaming`, `recent_releases` | uses `tmdb` + `.env` |
-| `tmdb` | [tmdb-mcp](https://github.com/Grinv/tmdb-mcp) | TMDB search/discover/details, watch providers, IMDb/RT/Metacritic via OMDb | `TMDB_API_TOKEN`, `OMDB_API_KEY` |
+| `streaming` | `mcp/streaming/` (this repo) | `whats_new_on_streaming`, `recent_releases`; IMDb/RT/Metacritic via OMDb | uses `tmdb`; `OMDB_API_KEY` |
+| `tmdb` | [tmdb-mcp](https://github.com/Grinv/tmdb-mcp) | TMDB search/discover/details, watch providers | `TMDB_API_TOKEN` (`OMDB_API_KEY` for its own ratings) |
 | `trakt` (optional) | [@kud/mcp-trakt](https://github.com/kud/mcp-trakt) | Watch history, watchlist, ratings | `TRAKT_CLIENT_ID` |
 
 The `new-releases` skill (`.claude/skills/new-releases/SKILL.md`) tells Claude how to use them.
@@ -56,7 +57,7 @@ cp mcp/streaming/config.example.json mcp/streaming/config.json
 Fill in `.env`:
 
 - **TMDB_API_TOKEN**: themoviedb.org account → Settings → API → request a developer key. Use the **API Read Access Token** (long JWT), not the v3 API key.
-- **OMDB_API_KEY**: https://www.omdbapi.com/apikey.aspx → FREE tier → activate via the email link. Without it there are no IMDb ratings, and the default IMDb filter drops everything.
+- **OMDB_API_KEY**: https://www.omdbapi.com/apikey.aspx → FREE tier → activate via the email link. Without it, IMDb rating and votes come from IMDb's dataset only (no Rotten Tomatoes/Metacritic).
 - **TMDB_REGION** / **TMDB_LANGUAGE**: your country and language for the `tmdb` server.
 
 Edit `mcp/streaming/config.json`:
@@ -67,6 +68,7 @@ Edit `mcp/streaming/config.json`:
 - `excludeLanguages`: original languages (ISO 639-1) to drop, e.g. `["hi", "ta"]`.
 - `minImdbByLanguage`: stricter IMDb minimum per original language (ISO 639-1), e.g. `{"ko": 8.5}`.
 - `tmdbPrefilterMargin` (1.0): skip the IMDb lookup when the TMDB score is more than this below `minImdb`.
+- `maxPagesPerQuery` (5): TMDB discover pages (20 titles each) per query and country for `recent_releases`. Results are sorted by popularity, so wide windows can miss less popular titles; raise it for those.
 - Defaults: `minImdb` 7.0, `minImdbVotes` 500, `minAge` 12, `excludeGenres`, time windows.
 
 Check the servers:
@@ -128,7 +130,7 @@ Each record contains: `category` (`added`, `new_series`, `new_season`, `movie`),
 - Movies: `first_release` + `first_release_info` (e.g. "premiere, IT, Venice International Film Festival"), `premiere`, `theatrical`, `digital`, `by_region` (theatrical and digital dates per country), `added_to_service`.
 - Series: `first_air`, `last_air`, `latest_season`, `next_episode`, `added_to_service`.
 
-Null and empty fields are omitted. `hidden_by_my_list` names titles dropped because of `data/my-list.md`; `seen_up_to_season` marks a series with a season newer than the one seen. `omdb_failures` appears when IMDb lookups failed.
+Null and empty fields are omitted. `hidden_by_my_list` names titles dropped because of `data/my-list.md`; `seen_up_to_season` marks a series with a season newer than the one seen. `ratings_lookups` and `omdb_failures`: see [Ratings](#ratings).
 
 ## Seen / ignore list
 
@@ -147,7 +149,7 @@ Null and empty fields are omitted. `hidden_by_my_list` names titles dropped beca
 - `[S5]`: series seen up to season 5. Hidden until season 6 airs, then returned with `seen_up_to_season`.
 - No season marker, or under `## Ignore`: hidden for good.
 - Matching is by title (case, accents and punctuation ignored), against the TMDB title.
-- Hidden-for-good titles are dropped before OMDb lookups. Series with a season marker still cost one lookup.
+- Hidden-for-good titles are dropped before OMDb lookups. Series with a season marker need a rating lookup (usually cached) to check the latest season.
 
 ## Ratings
 
@@ -174,8 +176,8 @@ A snapshot with 4 services in 3 countries is ~18k listings, ~900 TMDB requests, 
 .mcp.json                       project-scoped MCP config
 .claude/settings.json           enables the project servers
 .claude/skills/new-releases/    skill: how Claude uses the tools
-mcp/streaming/                  server.mjs (tools), core.mjs (logic), lib.mjs, cli.mjs (debug),
-                                config.example.json (template), config.json (yours, gitignored)
+mcp/streaming/                  server.mjs (tools), core.mjs (logic), lib.mjs, imdb-dataset.mjs (OMDb fallback),
+                                cli.mjs (debug), config.example.json (template), config.json (yours, gitignored)
 bin/run-tmdb.mjs                loads .env, runs tmdb-mcp
 bin/run-trakt.mjs               loads .env + Trakt tokens, refreshes the token, runs mcp-trakt
 scripts/trakt-auth.mjs          Trakt PKCE login
@@ -209,6 +211,7 @@ node mcp/streaming/cli.mjs recent_releases '{"type":"movie","min_age":16}'
 ## Limits
 
 - OMDb free tier: 1,000 requests/day. With the cache, a first wide run can use a few hundred; repeats use few. Beyond the limit, IMDb scores come from the IMDb dataset.
+- `recent_releases` reads at most `maxPagesPerQuery` × 20 titles per query and country, most popular first.
 - Availability is JustWatch data via TMDB. It updates roughly daily and sometimes flaps.
 - Trakt access tokens last 7 days. The wrapper refreshes them on start when less than 24 h remain.
 

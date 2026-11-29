@@ -18,9 +18,9 @@ Shared filters: `type`, `genres` (names, e.g. `["action","thriller"]`; use it wh
 
 ## Seen / ignored titles (`data/my-list.md`)
 
-Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both tools before any OMDb lookup; the output names them in `hidden_by_my_list`. When the user says they've seen a title or don't want it, add it under `## Seen` or `## Ignore` as `- Title` (official title, as TMDB spells it). For series always record the season seen: `- Reacher [S3]` (ask if unclear; "seen it" for a current show means up to the latest aired season). The series then reappears with `seen_up_to_season` when a later season airs; without the marker it is hidden for good. Update the marker when the user watches a newer season. Create the file if missing, with `# My list`, `## Seen` and `## Ignore` headings. The file is re-read on every call. Pass `include_hidden: true` only if the user asks to see them.
+Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both tools; the output names them in `hidden_by_my_list`. When the user says they've seen a title or don't want it, add it under `## Seen` or `## Ignore` as `- Title` (official title, as TMDB spells it). For series always record the season seen: `- Reacher [S3]` (ask if unclear; "seen it" for a current show means up to the latest aired season). The series then reappears with `seen_up_to_season` when a later season airs; without the marker it is hidden for good. Update the marker when the user watches a newer season. Create the file if missing, with `# My list`, `## Seen` and `## Ignore` headings. The file is re-read on every call. Pass `include_hidden: true` only if the user asks to see them.
 
-`excludeLanguages` in `config.json` drops original languages entirely (user: no Hindi, Tamil, Malayalam, Telugu). `minImdbByLanguage` sets a stricter IMDb minimum per original language (e.g. `{"ko": 8.5}` because the user only wants exceptional Korean titles).
+Language preferences live in `config.json` (shown in the tool descriptions): `excludeLanguages` drops original languages entirely; `minImdbByLanguage` sets a stricter IMDb minimum per language. When the user rules out or restricts a language, update these instead of filtering by hand.
 
 ## Flow for "what's new?"
 
@@ -30,23 +30,24 @@ Titles listed in `data/my-list.md` (local data, gitignored) are dropped by both 
 
 ## Presenting
 
-No fixed format. Pick the columns the request needs; the user may ask for different ones each time. Default when nothing is specified (the user's standard table):
+Use the standard table unless the user asks for other columns:
 
 | Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
 
-- Format: movie / new series / S5 (new season) / added.
+- Format: Movie / New (new series) / S5 (new season) / Added; append the language when not English (e.g. "S5, German").
 - Genre: `genres`, shortened (Action & Adventure → Action, Sci-Fi & Fantasy → Sci-Fi, War & Politics → War).
 - Started: series `dates.first_air`; movies `dates.first_release`.
 - Latest release: series `dates.latest_season.air_date`; movies `dates.digital` (streaming); added titles may show `added_to_service`.
 - Where: service + countries; note when not in the home region.
-Add columns (cast, plot) only when asked.
+- Add columns (cast, plot) only when asked.
 
 Dates:
 - Movies: `dates.first_release` + `first_release_info` (when and where it was first shown, often a festival), `dates.theatrical`, `dates.digital` (first VOD/streaming release; per country in `by_region`), and for added titles `dates.added_to_service`.
 - Series: `dates.first_air` (series start), `dates.latest_season.air_date` (season start), `dates.next_episode`.
 
 Other notes:
-- Trim to ~15 rows unless asked for more; say how many were cut.
+- Show all matches that fit the request; say what was left out and why (e.g. procedurals, animation, horror).
+- Wide windows hit `maxPagesPerQuery` (most popular titles only); mention it when the user asks for completeness.
 - IMDb scores on titles under ~2 weeks old are volatile; flag them. A high score on few votes (< 2k) is worth flagging too.
 - Mark which titles are available in the home region.
 - For more details on a title (cast, trailer, similar), use the `tmdb` MCP tools.
