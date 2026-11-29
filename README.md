@@ -20,13 +20,13 @@ Start `claude` in this folder and ask in plain language. Examples:
 - "Movies from the last 2 years, 16+, no horror, with director and cast"
 - "What was added to Disney+ this month? Show when each film was first shown and when it came to streaming"
 
-Standard table (other columns on request). Started = first air / first release; Latest release = latest season start / streaming release. Example answer:
+Standard table (other columns on request). Name links to IMDb. Started = first air / first release; Latest release = latest season start / streaming release. Example answer:
 
 | Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
 |---|---|---|---|---|---|---|---|
-| Slow Horses | S6 | Crime, Drama, Mystery | 2022-04 | 2026-09 | 8.4 (173k) | 16 | Apple TV |
-| Fallout | S2 | Action, Sci-Fi, Drama | 2024-04 | 2025-12 | 8.3 (409k) | 16 | Prime Video |
-| F1 | Movie | Action, Drama | 2025-06 | 2025-06 | 7.6 (404k) | 12 | Apple TV |
+| [Slow Horses](https://www.imdb.com/title/tt5875444/) | S6 | Crime, Drama, Mystery | 2022-04 | 2026-09 | 8.4 (173k) | 16 | Apple TV |
+| [Fallout](https://www.imdb.com/title/tt12637874/) | S2 | Action, Sci-Fi, Drama | 2024-04 | 2025-12 | 8.3 (409k) | 16 | Prime Video |
+| [F1](https://www.imdb.com/title/tt16311594/) | Movie | Action, Drama | 2025-06 | 2025-06 | 7.6 (404k) | 12 | Apple TV |
 
 ## Servers
 
@@ -67,8 +67,8 @@ Edit `mcp/streaming/config.json`:
 - `homeRegion`: your own country (others may need a VPN).
 - `excludeLanguages`: original languages (ISO 639-1) to drop, e.g. `["hi", "ta"]`.
 - `minImdbByLanguage`: stricter IMDb minimum per original language (ISO 639-1), e.g. `{"ko": 8.5}`.
-- `tmdbPrefilterMargin` (1.0): skip the IMDb lookup when the TMDB score is more than this below `minImdb`.
-- `maxPagesPerQuery` (5): TMDB discover pages (20 titles each) per query and country for `recent_releases`. Results are sorted by popularity, so wide windows can miss less popular titles; raise it for those.
+- `tmdbPrefilterMargin` (1.0): titles whose TMDB score is more than this below `minImdb` are skipped (TMDB discover filter and before IMDb lookups).
+- `maxPagesPerQuery` (25): TMDB discover pages (20 titles each) per query and country for `recent_releases`, most popular first. Wide windows (years) can exceed it; raise it if titles are missing.
 - Defaults: `minImdb` 7.0, `minImdbVotes` 500, `minAge` 12, `excludeGenres`, time windows.
 
 Check the servers:
@@ -155,7 +155,7 @@ Null and empty fields are omitted. `hidden_by_my_list` names titles dropped beca
 
 - IMDb rating, votes, Rotten Tomatoes, Metacritic and awards come from OMDb, one request per title.
 - Results are cached in `data/ratings-cache.json`: 7 days, 2 days for titles with < 5,000 IMDb votes. Quota and network errors aren't cached.
-- No request for titles excluded by genre or whose TMDB score is far below `minImdb` (`tmdbPrefilterMargin`).
+- No request for titles excluded by genre or whose TMDB score is far below `minImdb` (`tmdbPrefilterMargin`; `recent_releases` already passes it to TMDB discover as `min_rating`).
 - Fallback when OMDb fails (daily limit, outage): IMDb's [non-commercial ratings dataset](https://developer.imdb.com/non-commercial-datasets/) (`data/imdb-ratings.tsv.gz`, ~9 MB, downloaded at most once a day). It has IMDb rating and votes only; such records carry `ratings.imdb_source: "imdb-dataset"`.
 - Each response reports `ratings_lookups`: `cached`, `prefiltered`, `omdb_requests`, `dataset_fallback`.
 

@@ -421,6 +421,8 @@ export async function recentReleases(o = {}) {
     const base = {
       with_watch_providers: ids.join("|"), watch_region: region, with_watch_monetization_types: ["flatrate"],
       min_votes: cfg.minTmdbVotes, sort_by: "popularity.desc",
+      // Same margin as the OMDb prefilter, applied by TMDB so pages hold only plausible titles.
+      ...(minImdb > 0 && { min_rating: minImdb - (cfg.tmdbPrefilterMargin ?? 1.0) }),
     };
     const pages = cfg.maxPagesPerQuery;
     if (activeTypes.includes("tv")) {

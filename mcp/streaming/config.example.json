@@ -6,7 +6,7 @@
   "minAge": 12,
   "tmdbPrefilterMargin": 1.0,
   "minTmdbVotes": 5,
-  "maxPagesPerQuery": 5,
+  "maxPagesPerQuery": 25,
   "excludeGenres": [
     "Reality",
     "Talk",

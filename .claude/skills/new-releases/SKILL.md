@@ -34,6 +34,7 @@ Use the standard table unless the user asks for other columns:
 
 | Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
 
+- Name: Markdown link to `imdb_url` (fallback `tmdb_url`, needs `details`), e.g. `[Fallout](https://www.imdb.com/title/tt12637874/)`.
 - Format: Movie / New (new series) / S5 (new season) / Added; append the language when not English (e.g. "S5, German").
 - Genre: `genres`, shortened (Action & Adventure → Action, Sci-Fi & Fantasy → Sci-Fi, War & Politics → War).
 - Started: series `dates.first_air`; movies `dates.first_release`.
