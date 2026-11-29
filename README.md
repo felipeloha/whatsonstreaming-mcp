@@ -107,6 +107,7 @@ Both tools of the `streaming` server return JSON title records. Shared parameter
 | `min_age` | `minAge` (12) | Minimum age rating (DE FSK, else US/GB mapped to an age); 0 includes kids/family. Unrated titles pass |
 | `limit` | 20 | Max titles, best IMDb first |
 | `details` | false | Adds overview, awards, ids, TMDB link |
+| `genres` | all | Genre names, any match, e.g. `["action","thriller"]`. TV has no Thriller genre: maps to Mystery + Crime. Applied before OMDb lookups |
 | `include_hidden` | false | Include titles from `data/my-list.md` |
 
 `whats_new_on_streaming` also takes:
@@ -125,7 +126,7 @@ Each record contains: `category` (`added`, `new_series`, `new_season`, `movie`),
 - Movies: `first_release` + `first_release_info` (e.g. "premiere, IT, Venice International Film Festival"), `premiere`, `theatrical`, `digital`, `by_region` (theatrical and digital dates per country), `added_to_service`.
 - Series: `first_air`, `last_air`, `latest_season`, `next_episode`, `added_to_service`.
 
-Null and empty fields are omitted. `hidden_by_my_list` names titles dropped because of `data/my-list.md`. `omdb_failures` appears when IMDb lookups failed.
+Null and empty fields are omitted. `hidden_by_my_list` names titles dropped because of `data/my-list.md`; `seen_up_to_season` marks a series with a season newer than the one seen. `omdb_failures` appears when IMDb lookups failed.
 
 ## Seen / ignore list
 
@@ -133,16 +134,18 @@ Null and empty fields are omitted. `hidden_by_my_list` names titles dropped beca
 
 ```markdown
 ## Seen
-- Slow Horses
-- The Diplomat -- text after " -- " is a comment
+- Slow Horses [S5]
+- Adolescence
+- The Diplomat [S3] -- text after " -- " is a comment
 
 ## Ignore
 - Outer Banks
 ```
 
+- `[S5]`: series seen up to season 5. Hidden until season 6 airs, then returned with `seen_up_to_season`.
+- No season marker, or under `## Ignore`: hidden for good.
 - Matching is by title (case, accents and punctuation ignored), against the TMDB title.
-- Listed titles are dropped before OMDb lookups, so they cost no requests.
-- A listed series stays hidden when a new season comes out. Remove the line to see it again.
+- Hidden-for-good titles are dropped before OMDb lookups. Series with a season marker still cost one lookup.
 
 ## How "newly added" works
 

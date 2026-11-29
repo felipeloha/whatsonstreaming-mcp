@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import {
   ROOT, cfg, iso, daysAgo, log, call, tmdb, pool, discoverAll,
-  resolveRegions, resolveServices, providerIds, serviceOf, loadMyList, normTitle,
+  resolveRegions, resolveServices, providerIds, serviceOf, loadMyList, normTitle, resolveGenres,
 } from "./lib.mjs";
 
 const DATA_DIR = join(ROOT, "data");
@@ -36,7 +36,10 @@ async function addRatings(cands) {
   return [...failures].map(([reason, count]) => ({ reason: reason.slice(0, 200), titles: count }));
 }
 
-function passesScore(c, minImdb) {
+// genreNames: Map type → Set of genre names (from the genres parameter), or null.
+function passesScore(c, minImdb, genreNames) {
+  const wanted = genreNames?.get(c.type);
+  if (wanted && !(c.genres ?? []).some((g) => wanted.has(g))) return false;
   const excluded = new Set(cfg.excludeGenres ?? []);
   // min_imdb 0 disables the score filter, so titles without an IMDb rating pass too.
   const scoreOk = minImdb <= 0 || (c.imdb != null && c.imdb >= minImdb);
@@ -155,20 +158,39 @@ const compact = (v) => JSON.parse(JSON.stringify(v, (k, x) =>
   x === null || (Array.isArray(x) && !x.length) ? undefined : x));
 
 // Drops candidates on data/my-list.md before OMDb lookups; hidden titles are reported by name.
+// Series seen up to a season stay as candidates with c.seenUpTo; seasonCheck drops them later.
 function dropMyList(cands, o, hiddenOut) {
   if (o.include_hidden) return cands;
   const list = loadMyList();
   return cands.filter((c) => {
-    if (!list.has(normTitle(c.title))) return true;
+    const e = list.get(normTitle(c.title));
+    if (!e) return true;
+    if (e.upTo && c.type === "tv") { c.seenUpTo = e.upTo; return true; }
     hiddenOut.add(c.title);
     return false;
   });
+}
+
+// Null if the newest aired season was already seen.
+function seasonCheck(c, rec, hiddenOut) {
+  if (!rec || !c.seenUpTo) return rec;
+  const latest = rec.dates.latest_season?.season_number ?? 0;
+  if (latest > c.seenUpTo) { rec.seen_up_to_season = c.seenUpTo; return rec; }
+  hiddenOut.add(`${rec.title} (seen up to S${c.seenUpTo})`);
+  return null;
 }
 
 // Per-language stricter minimum (cfg.minImdbByLanguage, e.g. {"ko": 8.5}). min_imdb 0 disables it.
 function passesLanguage(rec, minImdb) {
   const min = cfg.minImdbByLanguage?.[rec.original_language];
   return !min || minImdb <= 0 || (rec.ratings.imdb ?? 0) >= min;
+}
+
+async function genreFilter(types, names) {
+  if (!names?.length) return null;
+  const out = new Map();
+  for (const t of types) out.set(t, new Set((await resolveGenres(t, names)).map((g) => g.name)));
+  return out;
 }
 
 const byScore = (a, b) => (b.ratings.imdb ?? 0) - (a.ratings.imdb ?? 0) || b.ratings.imdb_votes - a.ratings.imdb_votes;
@@ -277,8 +299,10 @@ export async function whatsNew(o = {}) {
   const hidden = new Set();
   const visible = dropMyList(added, o, hidden);
   const omdb_failures = await addRatings(visible);
-  const passing = visible.filter((c) => passesScore(c, minImdb));
-  const records = (await pool(passing, 4, (c) => buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge })))
+  const genreNames = await genreFilter(types, o.genres);
+  const passing = visible.filter((c) => passesScore(c, minImdb, genreNames));
+  const records = (await pool(passing, 4, async (c) =>
+    seasonCheck(c, await buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge }), hidden)))
     .filter((r) => r && r.ratings.imdb_votes >= minVotes && passesLanguage(r, minImdb))
     .sort(byScore);
   return {
@@ -302,6 +326,13 @@ export async function recentReleases(o = {}) {
   const start = iso(daysAgo(days));
   const movieStart = iso(daysAgo(movieDays));
 
+  const genreNames = await genreFilter(types, o.genres);
+  const genreIds = new Map();
+  if (genreNames) for (const t of types) genreIds.set(t, (await resolveGenres(t, o.genres)).map((g) => g.id));
+  const withGenres = (t) => genreNames ? { with_genres: genreIds.get(t).join("|") } : {};
+  // Types with no matching genre (e.g. a movie-only genre asked for tv) are skipped.
+  const activeTypes = types.filter((t) => !genreNames || genreIds.get(t).length);
+
   const candidates = new Map();
   const add = (type, category, items) => {
     for (const it of items) {
@@ -319,21 +350,21 @@ export async function recentReleases(o = {}) {
       min_votes: cfg.minTmdbVotes, sort_by: "popularity.desc",
     };
     const pages = cfg.maxPagesPerQuery;
-    if (types.includes("tv")) {
-      add("tv", "new_series", await discoverAll("discover_tv", { ...base, release_date_gte: start, release_date_lte: today }, pages));
+    if (activeTypes.includes("tv")) {
+      add("tv", "new_series", await discoverAll("discover_tv", { ...base, ...withGenres("tv"), release_date_gte: start, release_date_lte: today }, pages));
       add("tv", "new_season", await discoverAll("discover_tv", {
-        ...base, air_date_gte: start, air_date_lte: today, release_date_lte: iso(daysAgo(days + 1)),
+        ...base, ...withGenres("tv"), air_date_gte: start, air_date_lte: today, release_date_lte: iso(daysAgo(days + 1)),
       }, pages));
     }
-    if (types.includes("movie")) {
-      add("movie", "movie", await discoverAll("discover_movies", { ...base, release_date_gte: movieStart, release_date_lte: today }, pages));
+    if (activeTypes.includes("movie")) {
+      add("movie", "movie", await discoverAll("discover_movies", { ...base, ...withGenres("movie"), release_date_gte: movieStart, release_date_lte: today }, pages));
     }
   }
 
   const hidden = new Set();
   const all = dropMyList([...candidates.values()], o, hidden);
   const omdb_failures = await addRatings(all);
-  const passing = all.filter((c) => passesScore(c, minImdb));
+  const passing = all.filter((c) => passesScore(c, minImdb, genreNames));
   const records = (await pool(passing, 4, async (c) => {
     if (c.category === "new_season") {
       // Keep only shows whose newest season premiered inside the window.
@@ -343,7 +374,7 @@ export async function recentReleases(o = {}) {
       if (!season || season.air_date < start) return null;
       c.season = season;
     }
-    return buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge });
+    return seasonCheck(c, await buildRecord(c, regions, { details: o.details, minAge: o.min_age ?? cfg.minAge }), hidden);
   }))
     .filter((r) => r && r.ratings.imdb_votes >= minVotes && passesLanguage(r, minImdb))
     // availability is checked for all services; keep titles on a requested one.

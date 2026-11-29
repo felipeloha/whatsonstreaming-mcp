@@ -94,20 +94,43 @@ const nameToService = new Map(
   Object.entries(cfg.services).flatMap(([svc, names]) => names.map((n) => [n, svc])));
 export const serviceOf = (providerName) => nameToService.get(providerName);
 
-// data/my-list.md (gitignored, created when first needed): titles to hide, as "- Title" lines under "## Seen" or "## Ignore".
-// Re-read on every call so edits apply without reconnecting.
+// data/my-list.md (gitignored, created when first needed): "- Title" lines under "## Seen" or "## Ignore".
+// "- Reacher [S3]" = seen up to season 3: hidden until a later season airs. Text after " -- " is a comment.
+// Re-read on every call so edits apply without reconnecting. Returns Map normTitle → { section, upTo }.
 export const MY_LIST = join(ROOT, "data", "my-list.md");
-export const normTitle = (s) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export const normTitle = (s) => (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 export function loadMyList() {
-  const hidden = new Map();
-  if (!existsSync(MY_LIST)) return hidden;
+  const list = new Map();
+  if (!existsSync(MY_LIST)) return list;
   let section = null;
   for (const line of readFileSync(MY_LIST, "utf8").split("\n")) {
     const h = line.match(/^#+\s*(.+)/);
-    if (h) { section = /seen|ignore/i.test(h[1]) ? h[1].trim().toLowerCase() : null; continue; }
+    if (h) { section = /seen/i.test(h[1]) ? "seen" : /ignore/i.test(h[1]) ? "ignore" : null; continue; }
     const item = section && line.match(/^\s*[-*]\s+(.+?)\s*$/);
-    // Text after " -- " or " # " is a comment.
-    if (item) hidden.set(normTitle(item[1].split(/\s+(?:--|#)\s+/)[0]), section.startsWith("seen") ? "seen" : "ignore");
+    if (!item) continue;
+    const text = item[1].split(/\s+--\s+/)[0];
+    const season = text.match(/\s*\[S(\d+)\]\s*$/i);
+    list.set(normTitle(season ? text.slice(0, season.index) : text),
+      { section, upTo: section === "seen" && season ? Number(season[1]) : null });
   }
-  return hidden;
+  return list;
+}
+
+// Genre names → TMDB genre ids for a media type. TV has no "Thriller" genre; it maps to Mystery + Crime.
+const TV_ALIASES = { thriller: ["Mystery", "Crime"], action: ["Action & Adventure"], adventure: ["Action & Adventure"],
+  war: ["War & Politics"], politics: ["War & Politics"], "sci-fi": ["Sci-Fi & Fantasy"], fantasy: ["Sci-Fi & Fantasy"] };
+const genreLists = {};
+export async function resolveGenres(type, names) {
+  if (!names?.length) return null;
+  genreLists[type] ??= (await tmdb(`/genre/${type}/list?language=en`)).genres;
+  const list = genreLists[type];
+  const hits = new Set();
+  for (const n of names) {
+    const want = n.trim().toLowerCase();
+    const aliases = type === "tv" ? TV_ALIASES[want] ?? [] : [];
+    for (const g of list) {
+      if (g.name.toLowerCase() === want || g.name.toLowerCase().includes(want) || aliases.includes(g.name)) hits.add(g);
+    }
+  }
+  return [...hits];
 }

@@ -19,6 +19,7 @@ const common = {
   min_age: z.number().int().optional().describe(`Minimum age rating (DE FSK, else US/GB mapped to age). Default ${cfg.minAge}; 0 includes kids/family content. Unrated titles always pass.`),
   limit: z.number().int().optional().describe("Max titles returned, best IMDb first. Default 20."),
   details: z.boolean().optional().describe("Also return overview, awards, ids, tmdb_url. Default false (saves tokens)."),
+  genres: z.array(z.string()).optional().describe('Only these genres (any match), e.g. ["action","thriller"]. TV has no Thriller genre: maps to Mystery + Crime. Filters before OMDb lookups.'),
   include_hidden: z.boolean().optional().describe("Include titles from data/my-list.md (seen/ignored). Default false; hidden ones are named in hidden_by_my_list."),
 };
 
@@ -29,7 +30,7 @@ ratings {imdb, imdb_votes, rotten_tomatoes, metacritic, tmdb, tmdb_votes}, avail
 - tv: first_air, last_air, latest_season {season_number, air_date, episode_count}, next_episode; status, seasons_total, episode_runtime_min, networks
 - added_to_service {"REGION|Service": date} for titles newly added (date = snapshot that first saw it).
 Excludes genres: ${cfg.excludeGenres.join(", ")}.${Object.keys(cfg.minImdbByLanguage ?? {}).length ? ` Stricter IMDb minimum by original language: ${JSON.stringify(cfg.minImdbByLanguage)}.` : ""}
-Titles in data/my-list.md ( "## Seen" / "## Ignore" sections, "- Title" lines) are hidden; edit that file to add seen titles. omdb_failures is present when IMDb lookups failed (e.g. daily limit), which drops titles.`;
+Titles in data/my-list.md ("## Seen" / "## Ignore" sections, "- Title" lines) are hidden; "- Title [S3]" hides a series only until season 4 airs (then seen_up_to_season is set). Edit that file to add seen titles. omdb_failures is present when IMDb lookups failed (e.g. daily limit), which drops titles.`;
 
 const server = new McpServer({ name: "streaming", version: "1.0.0" });
 
