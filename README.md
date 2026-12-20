@@ -21,13 +21,13 @@ Start `claude` in this folder and ask in plain language. Examples:
 - "Movies from the last 2 years, 16+, no horror, with director and cast"
 - "What was added to Disney+ this month? Show when each film was first shown and when it came to streaming"
 
-Standard table (other columns on request). Name links to IMDb. Started = first air / first release; Latest release = latest season start / streaming release. Example answer:
+Standard table, defined in `CLAUDE.md` (other columns on request). Name links to IMDb. Started = first air / first release; Latest release = latest season start / streaming release; Added = when it appeared on a service. Example answer:
 
-| Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
-|---|---|---|---|---|---|---|---|
-| [Slow Horses](https://www.imdb.com/title/tt5875444/) | S6 | Crime, Drama, Mystery | 2022-04 | 2026-09 | 8.4 (173k) | 16 | Apple TV |
-| [Fallout](https://www.imdb.com/title/tt12637874/) | S2 | Action, Sci-Fi, Drama | 2024-04 | 2025-12 | 8.3 (409k) | 16 | Prime Video |
-| [F1](https://www.imdb.com/title/tt16311594/) | Movie | Action, Drama | 2025-06 | 2025-06 | 7.6 (404k) | 12 | Apple TV |
+| Name | Format | Genre | Started | Latest release | Added | IMDb (votes) | Age | Where |
+|---|---|---|---|---|---|---|---|---|
+| [Slow Horses](https://www.imdb.com/title/tt5875444/) | S6 | Crime, Drama, Mystery | 2022-04 | 2026-09 | – | 8.4 (173k) | 16 | Apple TV |
+| [Fallout](https://www.imdb.com/title/tt12637874/) | S2 | Action, Sci-Fi, Drama | 2024-04 | 2025-12 | – | 8.3 (409k) | 16 | Prime Video |
+| [Paths of Glory](https://www.imdb.com/title/tt0050825/) | Movie | War, Drama | 1957-10 | – | 2026-12-20 Prime Video DE | 8.4 (243k) | 12 | Prime Video |
 
 ## Servers
 
@@ -180,6 +180,7 @@ Snapshot time grows with services × countries. Reference: 4 services in 3 count
 
 ```
 .mcp.json                       project-scoped MCP config
+CLAUDE.md                       answer format (table columns)
 .claude/settings.json           enables the project servers
 .claude/skills/new-releases/    skill: how Claude uses the tools
 mcp/streaming/                  server.mjs (tools), core.mjs (logic), lib.mjs, imdb-dataset.mjs (OMDb fallback),

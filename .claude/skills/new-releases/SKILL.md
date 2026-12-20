@@ -30,17 +30,7 @@ Language preferences live in `config.json` (shown in the tool descriptions): `ex
 
 ## Presenting
 
-Use the standard table unless the user asks for other columns:
-
-| Name | Format | Genre | Started | Latest release | IMDb (votes) | Age | Where |
-
-- Name: Markdown link to `imdb_url` (fallback `tmdb_url`, needs `details`), e.g. `[Fallout](https://www.imdb.com/title/tt12637874/)`.
-- Format: Movie / New (new series) / S5 (new season) / Added; append the language when not English (e.g. "S5, German").
-- Genre: `genres`, shortened (Action & Adventure → Action, Sci-Fi & Fantasy → Sci-Fi, War & Politics → War).
-- Started: series `dates.first_air`; movies `dates.first_release`.
-- Latest release: series `dates.latest_season.air_date`; movies `dates.digital` (streaming); added titles may show `added_to_service`.
-- Where: service + countries; note when not in the home region.
-- Add columns (cast, plot) only when asked.
+Use the table format in the repo's `CLAUDE.md` (columns incl. release dates and Added date).
 
 Dates:
 - Movies: `dates.first_release` + `first_release_info` (when and where it was first shown, often a festival), `dates.theatrical`, `dates.digital` (first VOD/streaming release; per country in `by_region`), and for added titles `dates.added_to_service`.
